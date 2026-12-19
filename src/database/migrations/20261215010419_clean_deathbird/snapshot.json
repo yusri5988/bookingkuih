@@ -1,0 +1,81 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b07d9257-0a65-434a-88b5-f7bd2a34fb87",
+  "prevIds": [
+    "5229f5ec-fef4-4191-b925-4242f6bc8a2a"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "order_items",
+        "sale_type"
+      ],
+      "writes": [
+        "s|col|public.order_items.sale_type",
+        "n|col|public.order_items.sale_type",
+        "e|col|public.order_items.sale_type"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "sale_type"
+      ],
+      "writes": [
+        "s|col|public.products.sale_type",
+        "n|col|public.products.sale_type",
+        "e|col|public.products.sale_type"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "sale_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'preorder'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "products",
+        "name": "sale_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'preorder'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

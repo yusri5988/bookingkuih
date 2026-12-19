@@ -1,0 +1,55 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bookingkuih",
+  "main": "./src/index.ts",
+  "compatibility_date": "2024-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "c15aadf8d84d43f588a7b47ce20c2648",
+      "localConnectionString": "postgres://bookingkuih:bookingkuih@127.0.0.1:5432/bookingkuih"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "UPLOADS", "bucket_name": "bookingkuih-uploads" }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["noreply@thebrainlogic.com"]
+    }
+  ],
+  "vars": {
+    "APP_NAME": "bookingkuih",
+    "CORS_ORIGINS": "",
+    "THEBRAINLOGIC_MARKETING_API_URL": "https://thebrainlogic.com",
+    "THEBRAINLOGIC_MARKETING_PRODUCT_SLUG": "booking-kuih"
+  },
+  "secrets": {
+    "required": [
+      "JWT_SECRET",
+      "THEBRAINLOGIC_MARKETING_PRODUCT_API_KEY",
+      "THEBRAINLOGIC_MARKETING_PRODUCT_INTEGRATION_SECRET"
+    ]
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }
+  ]
+}

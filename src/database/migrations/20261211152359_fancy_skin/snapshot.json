@@ -1,0 +1,388 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "92115809-1e96-486f-871d-8a1df976b3f6",
+  "prevIds": [
+    "7f706a47-ecc6-4865-bdb0-4c0d3941491e"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "campaign_products"
+      ],
+      "writes": [
+        "s|fk|public.campaign_products.campaign_products_campaign_id_campaigns_id_fkey",
+        "n|fk|public.campaign_products.campaign_products_campaign_id_campaigns_id_fkey",
+        "e|fk|public.campaign_products.campaign_products_campaign_id_campaigns_id_fkey",
+        "n|con|public.campaign_products.campaign_products_campaign_id_campaigns_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.campaign_products",
+        "n|sch|public",
+        "e|col|public.campaign_products.campaign_id"
+      ]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "order_items"
+      ],
+      "writes": [
+        "s|fk|public.order_items.order_items_campaign_product_id_campaign_products_id_fkey",
+        "n|fk|public.order_items.order_items_campaign_product_id_campaign_products_id_fkey",
+        "e|fk|public.order_items.order_items_campaign_product_id_campaign_products_id_fkey",
+        "n|con|public.order_items.order_items_campaign_product_id_campaign_products_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public",
+        "e|col|public.order_items.campaign_product_id"
+      ]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "orders"
+      ],
+      "writes": [
+        "s|fk|public.orders.orders_campaign_id_campaigns_id_fkey",
+        "n|fk|public.orders.orders_campaign_id_campaigns_id_fkey",
+        "e|fk|public.orders.orders_campaign_id_campaigns_id_fkey",
+        "n|con|public.orders.orders_campaign_id_campaigns_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.orders",
+        "n|sch|public",
+        "e|col|public.orders.campaign_id"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "campaign_products"
+      ],
+      "writes": [
+        "s|tbl|public.campaign_products",
+        "n|tbl|public.campaign_products",
+        "e|tbl|public.campaign_products",
+        "n|rel|public.campaign_products",
+        "n|type|public.campaign_products"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "campaigns"
+      ],
+      "writes": [
+        "s|tbl|public.campaigns",
+        "n|tbl|public.campaigns",
+        "e|tbl|public.campaigns",
+        "n|rel|public.campaigns",
+        "n|type|public.campaigns"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "order_items",
+        "order_items_campaign_product_idx"
+      ],
+      "writes": [
+        "s|idx|public.order_items_campaign_product_idx",
+        "n|idx|public.order_items_campaign_product_idx",
+        "e|idx|public.order_items_campaign_product_idx",
+        "n|rel|public.order_items_campaign_product_idx"
+      ],
+      "reads": [
+        "e|tbl|public.order_items",
+        "n|sch|public",
+        "e|col|public.order_items.campaign_product_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "orders",
+        "orders_campaign_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.orders_campaign_id_idx",
+        "n|idx|public.orders_campaign_id_idx",
+        "e|idx|public.orders_campaign_id_idx",
+        "n|rel|public.orders_campaign_id_idx"
+      ],
+      "reads": [
+        "e|tbl|public.orders",
+        "n|sch|public",
+        "e|col|public.orders.campaign_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "capacity_jars"
+      ],
+      "writes": [
+        "s|col|public.products.capacity_jars",
+        "n|col|public.products.capacity_jars",
+        "e|col|public.products.capacity_jars"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "prepared_jars"
+      ],
+      "writes": [
+        "s|col|public.products.prepared_jars",
+        "n|col|public.products.prepared_jars",
+        "e|col|public.products.prepared_jars"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "order_items",
+        "campaign_product_id"
+      ],
+      "writes": [
+        "s|col|public.order_items.campaign_product_id",
+        "n|col|public.order_items.campaign_product_id",
+        "e|col|public.order_items.campaign_product_id"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "orders",
+        "campaign_id"
+      ],
+      "writes": [
+        "s|col|public.orders.campaign_id",
+        "n|col|public.orders.campaign_id",
+        "e|col|public.orders.campaign_id"
+      ],
+      "reads": [
+        "n|tbl|public.orders",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "products",
+        "name": "capacity_jars",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "products",
+        "name": "prepared_jars",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"campaign_products\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"campaigns\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"campaign_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"product_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"price_sen\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"capacity_jars\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"prepared_jars\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"is_available\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaign_products\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"shop_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"starts_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"ends_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"is_active\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"campaigns\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"order_items\",\"campaign_product_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"orders\",\"campaign_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"campaign_products_campaign_product_unique\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"campaign_products_campaign_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"campaign_products_product_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"campaigns_shop_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"order_items_campaign_product_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"orders_campaign_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"campaign_products\",\"campaign_products_campaign_id_campaigns_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"campaign_products\",\"campaign_products_product_id_products_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"campaigns\",\"campaigns_shop_id_shops_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"order_items\",\"order_items_campaign_product_id_campaign_products_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"orders\",\"orders_campaign_id_campaigns_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"campaign_products\",\"campaign_products_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"campaigns\",\"campaigns_pkey\"]"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "42e0b696-b220-4daf-9f45-3420cb682c8e",
+  "prevIds": [
+    "14e1a437-326c-4b2c-97a8-308d31d2043f"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "shops",
+        "postage_fee_sen"
+      ],
+      "writes": [
+        "s|col|public.shops.postage_fee_sen",
+        "n|col|public.shops.postage_fee_sen",
+        "e|col|public.shops.postage_fee_sen"
+      ],
+      "reads": [
+        "n|tbl|public.shops",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shops",
+        "name": "postage_fee_sen",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

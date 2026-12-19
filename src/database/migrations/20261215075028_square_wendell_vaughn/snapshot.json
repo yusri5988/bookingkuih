@@ -1,0 +1,207 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "13b9d274-c6f7-47ac-bd13-d50033df664d",
+  "prevIds": [
+    "bf576970-7f90-4035-9b5c-6f897cc71c4f"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "email_verification_tokens"
+      ],
+      "writes": [
+        "s|tbl|public.email_verification_tokens",
+        "n|tbl|public.email_verification_tokens",
+        "e|tbl|public.email_verification_tokens",
+        "n|rel|public.email_verification_tokens",
+        "n|type|public.email_verification_tokens"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "users",
+        "email_verified_at"
+      ],
+      "writes": [
+        "s|col|public.users.email_verified_at",
+        "n|col|public.users.email_verified_at",
+        "e|col|public.users.email_verified_at"
+      ],
+      "reads": [
+        "n|tbl|public.users",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "shops",
+        "banner_url"
+      ],
+      "writes": [
+        "s|col|public.shops.banner_url",
+        "n|col|public.shops.banner_url",
+        "e|col|public.shops.banner_url"
+      ],
+      "reads": [
+        "n|tbl|public.shops",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "preorder_enabled"
+      ],
+      "writes": [
+        "s|col|public.products.preorder_enabled",
+        "n|col|public.products.preorder_enabled",
+        "e|col|public.products.preorder_enabled"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "preorder_close"
+      ],
+      "writes": [
+        "s|col|public.products.preorder_close",
+        "n|col|public.products.preorder_close",
+        "e|col|public.products.preorder_close"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "preorder_ready"
+      ],
+      "writes": [
+        "s|col|public.products.preorder_ready",
+        "n|col|public.products.preorder_ready",
+        "e|col|public.products.preorder_ready"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "sale_type"
+      ],
+      "writes": [
+        "s|col|public.products.sale_type",
+        "n|col|public.products.sale_type",
+        "e|col|public.products.sale_type"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"email_verification_tokens\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"email_verification_tokens\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"email_verification_tokens\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"email_verification_tokens\",\"token_hash\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"email_verification_tokens\",\"expires_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"email_verification_tokens\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"users\",\"email_verified_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"shops\",\"banner_url\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"preorder_enabled\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"preorder_close\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"preorder_ready\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"sale_type\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"email_verification_tokens_user_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"email_verification_tokens_expires_at_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"email_verification_tokens\",\"email_verification_tokens_user_id_users_id_fk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"email_verification_tokens\",\"email_verification_tokens_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "uniques\u0000[\"public\",\"email_verification_tokens\",\"email_verification_tokens_token_hash_unique\"]"
+    }
+  ]
+}

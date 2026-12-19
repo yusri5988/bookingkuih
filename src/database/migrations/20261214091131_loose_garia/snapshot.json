@@ -1,0 +1,57 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "5229f5ec-fef4-4191-b925-4242f6bc8a2a",
+  "prevIds": [
+    "db00e8b3-3c6c-479e-a4a4-28fbe5ef2b9c"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "order_items",
+        "variant_name"
+      ],
+      "writes": [
+        "s|col|public.order_items.variant_name",
+        "n|col|public.order_items.variant_name",
+        "e|col|public.order_items.variant_name"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "variants"
+      ],
+      "writes": [
+        "s|col|public.products.variants",
+        "n|col|public.products.variants",
+        "e|col|public.products.variants"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"order_items\",\"variant_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"variants\"]"
+    }
+  ]
+}

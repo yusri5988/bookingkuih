@@ -1,0 +1,64 @@
+{
+  "name": "bookingkuih",
+  "version": "0.1.0",
+  "description": "Hono + TypeScript + Drizzle template with a Laravel-inspired directory structure, built for Cloudflare Workers.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail -n PG,VITE,WORKER \"npm:pg:start\" \"npm:dev:frontend\" \"npm:dev:backend\"",
+    "dev:local": "concurrently --kill-others-on-fail -n PG,VITE,WORKER \"npm:pg:start\" \"npm:dev:frontend\" \"npm:dev:backend\"",
+    "dev:frontend": "vite",
+    "dev:backend": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "build": "npm run build:frontend && npm run build:backend",
+    "build:frontend": "vite build",
+    "build:backend": "tsc --noEmit",
+    "preview": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "deploy": "npm run build && wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "typegen": "wrangler types worker-configuration.d.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "db:seed": "node ./scripts/seed.mjs",
+    "db:setup": "powershell -ExecutionPolicy Bypass -File ./scripts/setup.ps1",
+    "pg:start": "node ./scripts/pg.mjs start",
+    "pg:stop": "node ./scripts/pg.mjs stop",
+    "test": "vitest run",
+    "test:workers": "vitest run --config vitest.config.ts",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "^0.9.1",
+    "drizzle-orm": "^1.0.0-rc.6",
+    "hono": "^5.0.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "react-router-dom": "^7.18.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.9.2",
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.0.6",
+    "drizzle-kit": "^1.0.0-rc.6",
+    "embedded-postgres": "^19.0.0-beta.20",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.168.0"
+  },
+  "overrides": {
+    "nanoid": "3.3.20"
+  },
+  "allowScripts": {
+    "@embedded-postgres/windows-x64": true,
+    "esbuild": true,
+    "workerd": true
+  }
+}

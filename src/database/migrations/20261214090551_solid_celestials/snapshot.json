@@ -1,0 +1,101 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "db00e8b3-3c6c-479e-a4a4-28fbe5ef2b9c",
+  "prevIds": [
+    "e5d49641-7079-4379-a304-10f329af8420"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "promo_price_sen"
+      ],
+      "writes": [
+        "s|col|public.products.promo_price_sen",
+        "n|col|public.products.promo_price_sen",
+        "e|col|public.products.promo_price_sen"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "max_order_qty"
+      ],
+      "writes": [
+        "s|col|public.products.max_order_qty",
+        "n|col|public.products.max_order_qty",
+        "e|col|public.products.max_order_qty"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "capacity_jars"
+      ],
+      "writes": [
+        "s|col|public.products.capacity_jars",
+        "n|col|public.products.capacity_jars",
+        "e|col|public.products.capacity_jars"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "preorder_price_sen"
+      ],
+      "writes": [
+        "s|col|public.products.preorder_price_sen",
+        "n|col|public.products.preorder_price_sen",
+        "e|col|public.products.preorder_price_sen"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"promo_price_sen\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"max_order_qty\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"capacity_jars\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"preorder_price_sen\"]"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "shops" ADD COLUMN "postage_fee_sen" integer DEFAULT 0 NOT NULL;

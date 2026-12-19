@@ -1,0 +1,35 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "14e1a437-326c-4b2c-97a8-308d31d2043f",
+  "prevIds": [
+    "f25f2c52-dfae-4c35-932e-603354d3d795"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "category"
+      ],
+      "writes": [
+        "s|col|public.products.category",
+        "n|col|public.products.category",
+        "e|col|public.products.category"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"category\"]"
+    }
+  ]
+}

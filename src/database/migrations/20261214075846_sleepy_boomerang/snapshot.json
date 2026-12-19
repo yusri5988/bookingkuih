@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "e5d49641-7079-4379-a304-10f329af8420",
+  "prevIds": [
+    "34e8314c-d30d-4888-b2d1-57fb5caab7b1"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "shops",
+        "duitnow_qr_url"
+      ],
+      "writes": [
+        "s|col|public.shops.duitnow_qr_url",
+        "n|col|public.shops.duitnow_qr_url",
+        "e|col|public.shops.duitnow_qr_url"
+      ],
+      "reads": [
+        "n|tbl|public.shops",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "shops",
+        "name": "duitnow_qr_url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "shops" ADD COLUMN "duitnow_qr_url" text;

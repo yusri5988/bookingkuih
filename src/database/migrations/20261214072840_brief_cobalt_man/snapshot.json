@@ -1,0 +1,101 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "34e8314c-d30d-4888-b2d1-57fb5caab7b1",
+  "prevIds": [
+    "42e0b696-b220-4daf-9f45-3420cb682c8e"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "prepared_jars"
+      ],
+      "writes": [
+        "s|col|public.products.prepared_jars",
+        "n|col|public.products.prepared_jars",
+        "e|col|public.products.prepared_jars"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "ready_enabled"
+      ],
+      "writes": [
+        "s|col|public.products.ready_enabled",
+        "n|col|public.products.ready_enabled",
+        "e|col|public.products.ready_enabled"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "products",
+        "ready_jars"
+      ],
+      "writes": [
+        "s|col|public.products.ready_jars",
+        "n|col|public.products.ready_jars",
+        "e|col|public.products.ready_jars"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "order_items",
+        "sale_type"
+      ],
+      "writes": [
+        "s|col|public.order_items.sale_type",
+        "n|col|public.order_items.sale_type",
+        "e|col|public.order_items.sale_type"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"prepared_jars\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"order_items\",\"sale_type\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"ready_enabled\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"products\",\"ready_jars\"]"
+    }
+  ]
+}

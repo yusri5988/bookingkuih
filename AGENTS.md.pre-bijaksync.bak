@@ -1,0 +1,3858 @@
+# Hono + React + Cloudflare — Master Architecture & SOP Standard
+
+Use this guide as the default architecture and operating standard for building new projects from scratch.
+
+This architecture standard is designed for:
+
+- Cloudflare Workers
+- Hono 5 (`hono` ^5.0.0, ESM only — lihat blok "Hono 5 Standard" di bawah)
+- React + Vite
+- PostgreSQL (Cloudflare Hyperdrive)
+- Drizzle ORM
+- TypeScript
+- Zod
+- Vitest
+- Cloudflare Workers deployment (manual dulu, GitHub kemudian — lihat Section 41)
+- AI-agent-assisted development
+
+The goal is consistency, maintainability, predictable AI-agent behavior, and production-safe development.
+
+## Project-Specific Verification Rule
+
+For routine code changes, do **not** run `npm run build`. Run `npm run typecheck` and the relevant tests instead. Run the build only when the user explicitly requests it or when deployment/package output must be verified. If the deployment command already runs the build, do not run it separately.
+
+## PostgreSQL Is the Source of Truth
+
+PostgreSQL is the only application database and is reached through a Cloudflare Hyperdrive binding (`HYPERDRIVE`) with Drizzle ORM (`drizzle-orm/node-postgres`).
+
+- All application data lives in PostgreSQL: users, auth sessions, password resets, and email verification tokens.
+- Reads and writes MUST go through the backend service/repository layers.
+- Drizzle schema and migrations are authoritative for the database shape.
+- Keep SQL parameterized (`$1`, `$2`, ...). Use PostgreSQL transactions for multi-statement changes and `onConflictDoUpdate` for idempotent upserts.
+- Never import `pg` or Drizzle outside repositories, `src/database/client.ts`, `scripts/`, and tests.
+
+```text
+HTTP Request
+   ↓
+Route → Zod Request → Controller → Service → Repository
+   ↓
+PostgreSQL via Hyperdrive (authoritative)
+```
+
+---
+
+## Hono 5 Standard
+
+This project uses **Hono 5** (`hono` ^5.0.0). The official documentation at <https://hono.dev/docs/> is the source of truth for Hono APIs — check it (or <https://hono.dev/llms.txt>) before using an unfamiliar API; do not guess Hono APIs from memory. The v5 breaking-change list is at <https://hono.dev/docs/guides/migrating-to-v5>.
+
+The Laravel-style flow in Section 5 is unchanged: **Route → Zod Request → Controller → Service → Repository**. Hono 5 handler helpers (below) do not replace or bypass those layers.
+
+### ESM only + TypeScript
+
+- `hono` v5 is published as ESM only (no CommonJS build). Keep `tsconfig.json` at `"module": "ESNext"` and `"moduleResolution": "Bundler"` (also valid: `node16`/`nodenext`). `moduleResolution: "node"` cannot resolve subpath imports such as `hono/cookie`.
+- Node.js tooling (scripts/tests outside Workers) that loads `hono`: Node `22.12` or later is required for `require()` of ES modules. Cloudflare Workers is unaffected.
+
+### Imports: runtime adapters are separate packages
+
+Runtime adapters are no longer bundled in `hono`. Never import `hono/aws-lambda`, `hono/bun`, `hono/cloudflare-workers`, `hono/deno`, `hono/lambda-edge`, `hono/netlify`, `hono/service-worker`, or `hono/vercel` — install and import the matching `@hono/<runtime>` package instead (see Section 35).
+
+- `hono/cloudflare-pages` is removed with no replacement. This project serves the frontend from Cloudflare Workers static assets — do not reintroduce a Pages adapter.
+- `hono/adapter` (`env()`, `getRuntimeKey()`) stays in `hono`.
+
+### Handlers and middleware
+
+- New middleware: prefer `defineMiddleware()` from `hono/handler`, or `factory.defineMiddleware()` when the `Env` already lives in `createFactory()` (see `AppServiceProvider`).
+- `createMiddleware()` from `hono/factory` and `factory.createHandlers()` are **deprecated** in v5. Existing usage still compiles — do not churn-refactor it unless the task asks; do not use them in new code.
+- `defineHandler()` / `composeHandlers()` from `hono/handler` are **Experimental** in v5 and are **not** this project's default pattern. In particular, `defineHandler` validation failures return `400`, while this project's contract is `422` via `RequestValidator` + `c.req.valid()` (Sections 6 and 13). Use them only with an explicit architecture decision.
+- `sign()` / `verify()` from `hono/jwt` remain the JWT standard (Section 11).
+
+### Request and response typing (safer defaults)
+
+- `c.req.json()` returns `Promise<unknown>` in v5 (was `any`). Never treat the result as `any`: pass a type (`c.req.json<{ ... }>()`) or, preferably, read `c.req.valid('json')` after Zod validation. The request body is cached as one source — repeated `c.req.json()` calls return the same object.
+- `c.req.query()` / `c.req.queries()` without a key may now contain `undefined` values (`Record<string, string | undefined>`). Narrow values before use, or rely on validated query input from Zod.
+- `c.json()` throws a `TypeError` for values that are not JSON-serializable (`undefined`, a function, a symbol). Controllers must always hand `c.json()` a serializable object/array — never pass through a possibly-`undefined` service result unchecked.
+
+### Routing
+
+- Wildcard semantics are identical in every router: a `*` at the end of a segment is a wildcard and may match nothing (`/x*/y` matches `/x/y`); a `*` in the middle of a segment (`/x*y`) is **not** a wildcard; a segment containing only `*` matches exactly one non-empty segment.
+- An optional parameter right after a wildcard is unsupported — never register patterns such as `/files/*/:name?`.
+- `HEAD` is handled automatically from the matching `GET` handler (body stripped). Do not register dedicated `app.head()` / `app.on('HEAD', ...)` handlers.
+
+### Errors and cookies
+
+- A non-`Error` value thrown from a handler or middleware (string, plain object) now goes to `app.onError()` wrapped in an `Error` — the original value is `err.cause`, and a thrown string also becomes `err.message`. Always throw `Error` subclasses (our `HttpException` family) or `HTTPException`; never throw bare strings/objects expecting them to propagate. The registered handler stays `onError` in `src/app/Exceptions/Handler.ts` (Section 26).
+- Signed cookies (`setSignedCookie` / `getSignedCookie` in `hono/cookie`) now include the cookie name in the signature. Cookies issued under v4 fail verification in v5 and must be treated as missing and re-set; keep using the same secret.
+- `getSignedCookie()` returns `false` for a present cookie whose signature fails, and `undefined` when no valid signed cookie is present.
+
+### Removed APIs — never use in v4 form
+
+| Removed in v5 | Use instead |
+|---|---|
+| `app.mount(path, handler)` | `app.all('/path/*', mount(handler))` with `mount` from `hono/mount` |
+| `app.fire()` | `fire(app)` from `@hono/service-worker` (not used in this project) |
+| `c.req.routePath`, `c.req.matchedRoutes` | `routePath(c)` / `matchedRoutes(c)` from `hono/route` |
+| `getColorEnabledAsync()` (`hono/utils/color`) | `getColorEnabled(c.env)` (synchronous) |
+| `checkOptionalParameter()` (`hono/utils/url`) | internal — do not import |
+| `getQueryStrings()` (`hono/utils/url`) | the `URL` API |
+| `UnOfficalStatusCode` (`hono/utils/http-status`) | `UnofficialStatusCode` |
+| SSG hook options (`beforeRequestHook`, `afterResponseHook`, `afterGenerateHook`), `SSG_DISABLED_RESPONSE` | `plugins` in `toSSG()`; `X_HONO_DISABLE_SSG_HEADER_KEY` |
+| Serve-static `pathResolve` option | — (option removed) |
+| Bearer-auth `noAuthenticationHeaderMessage` / `invalidAuthenticationHeaderMessage` / `invalidTokenMessage` | `noAuthenticationHeader.message` / `invalidAuthenticationHeader.message` / `invalidToken.message` |
+
+Also: `timingSafeEqual()` (`hono/utils/buffer`) accepts strings only.
+
+### Testing requests with `app.request()`
+
+When a test sends JSON through `app.request()`, set `Content-Type: application/json` explicitly — otherwise the `json` validator target receives `{}` and validation reads an empty body. Worker integration tests here use `exports.default.fetch(...)` (Section 29); the same header rule applies to `fetch` calls.
+
+### Hono CLI (optional agent tooling — not installed by default)
+
+Hono 5 ships Hono CLI (`@hono/cli`, command `hono`), made for coding agents. It loads the app directly and runs requests through `app.request()` without starting a dev server (see <https://hono.dev/docs/agents/cli>, verified 2026-12-09).
+
+- `@hono/cli` is **not** a project dependency. Do not run `npx @hono/cli agent-init` or install it unless the user explicitly asks (Section 64 Dependency Policy).
+- This project's verification standard remains `npm run typecheck` + `npm test` (Project-Specific Verification Rule). If Hono CLI is installed later, run `npx hono --help` first and follow its output.
+
+Global behaviour (from the official docs):
+
+- Commands print JSON to stdout: success `{ "ok": true, "data": ... }` with exit code 0; failure `{ "ok": false, "error": { "code", "message", "suggestions", "docs" } }` with exit code 1. Logs go to stderr. `snapshot` prints batch JSONL lines instead.
+- The app file defaults to `src/index.ts` / `src/index.tsx` / `src/index.js` / `src/index.jsx` when `[file]` is omitted. TypeScript and JSX are supported.
+- `routes`, `request`, `benchmark`, and `ssg` accept `--plain` for human-readable output instead of JSON.
+- In a project with a wrangler config, `c.env` carries the real local bindings (KV, D1, R2, vars) automatically while the app runs on Node.js (`request`, `batch`, `snapshot`, `ssg`); skip with `--no-bindings`. Requires `wrangler` installed in the project. `--runtime workerd` runs the whole app inside workerd with the wrangler config (entry is `main` in the wrangler config, so pass no file). `--runtime vite` sends requests through the project's Vite dev server.
+- Install options (only when explicitly requested): `npm install -D @hono/cli` in the project, `npm install -g @hono/cli` globally, or `npx @hono/cli agent-init`.
+
+Commands:
+
+| Command                      | What it does                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| `hono routes [file]`         | Show routes of the app, resolved from the real app instance (mounted sub-apps and `basePath` expanded). `--verbose` includes middleware; `-e, --external <package>` marks a package external (repeatable). |
+| `hono request [path] [file]` | Send one request through `app.request()` (default path `/`). `-X/--method`, `-d/--data` (`@file` reads a file, `@-` reads stdin; a JSON object/array is sent as JSON, anything else as form unless `-H` sets `Content-Type`), `-H/--header` (repeatable), `--trace` (matched routes; suggested on 404), `--compact`, `--no-bindings`, `-w/--watch`, `-o/--output <file>`, `--runtime <node\|bun\|deno\|workerd\|vite>`, `--plain` (raw body like curl; `-i` adds status and headers). App code can also be piped via stdin with `-` as file, with `app` predefined. |
+| `hono batch <source> [file]` | Run multiple requests from JSONL in one call, in order, against one app instance (in-memory state and cookies carry between steps). One JSON object per line: `method`, `path`, `body`, `headers`, `expect`, `save`. `expect.status` matches exactly; `expect.body` is a deep partial match. `save` stores a response value by dot path for later steps as `{{id}}`. A step without `expect` passes on any 2xx/3xx and fails on 4xx/5xx; a failed step carries a `diff` line per mismatch. Output has actual status/body per step, `pass` per step, and a `summary` — rerun until `failed` is 0. Flags: `-H` shared header, `--compact` (failed steps and summary only), `--runtime <node\|workerd\|vite>`, `--no-bindings`. |
+| `hono browse <path> [file]`  | Load a page, run its JavaScript, fill and click. (No flag details on the docs page — confirm with `hono browse --help` if installed.) |
+| `hono snapshot [file]`       | Print current behaviour as batch JSONL lines to stdout (no file written). Paramless GET routes are executed and their actual status/body become the `expect`; a GET route with a param is also executed when the app already showed a path for it. Other param and non-GET routes are printed without `expect` to fill in. One probe line records the response for a path matching no route. Unlike `routes`, it sends real requests, so middleware runs. Capture before a refactor, then rerun with `hono batch` until `failed` is 0. Flags: `--status-only`, `--runtime <node\|workerd\|vite>`, `--no-bindings`. |
+| `hono diff`                  | Show what uncommitted changes do to the app. Runs the app at the last commit and as it is now and compares answers; nothing to capture first. `--base <ref>` (default `HEAD`). `changed` lists differing answers (status/body), `added`/`removed` list routes appearing/disappearing. Each side runs in a temporary git worktree with fresh local data (`node_modules` shared, `.dev.vars` copied). |
+| `hono benchmark [file]`      | Micro-benchmark routing and handlers via direct `app.request()` calls (no HTTP stack, no network), each run in a fresh process. `-P/--path` (repeatable), `-X`/`-d`/`-H` for `-P` paths, `--duration <ms>` (default `500`), `--warmup <count>` (default `30`), `--hono <version-or-path>` to compare the same app with another Hono version or local checkout. A few percent difference is noise — repeat the run to confirm. |
+| `hono ssg [file]`            | Generate static files from the app (like the SSG helper). `-o/--outdir <dir>` (default `static`), `--include <path>` / `--exclude <path>` (`*` matches anything), `--no-bindings`. A page that does not answer 200 is not written and is listed in `skipped` with its status. |
+| `hono init`                  | Add a Hono app from a `create-hono` template to the current directory (for existing projects where `npm create hono` cannot be used). `-t/--template` is one of `aws-lambda`, `bun`, `cloudflare-workers`, `deno`, `fastly`, `lambda-edge`, `netlify`, `nextjs`, `nodejs`, `vercel`, `x-basic`; without it the template is detected from files present (e.g. `wrangler.jsonc` → `cloudflare-workers`). `-i/--install` installs dependencies. Existing files are never overwritten (listed in `skipped`); `package.json` is merged with existing values winning except `type: module`. |
+| `hono agent-init`            | Tell coding agents in this project to use Hono CLI. Writes a "Hono CLI" block to `AGENTS.md` (or `CLAUDE.md` when only that exists) and adds `@hono/cli` to `devDependencies` using the lockfile package manager; rerunning replaces the block in place. `--no-install` skips adding the dependency. |
+
+### Frontend JSX
+
+The frontend is React + Vite. Do not introduce Hono JSX (`hono/jsx`, `hono/jsx/signal` — experimental Signals) without an explicit decision; `SignalLike` widening of JSX intrinsic attributes is irrelevant while Hono JSX is unused.
+
+---
+
+## 1. Core Principles
+
+Every project built using this architecture MUST follow these principles:
+
+1. Keep controllers thin.
+2. Keep business logic inside services.
+3. Keep all database access inside repositories.
+4. Validate all external input with Zod.
+5. Never return raw database rows directly to API consumers.
+6. Never expose secrets, password hashes, tokens, stack traces, or internal errors.
+7. Prefer explicit code over hidden magic.
+8. Avoid unnecessary dependencies.
+9. Keep frontend and backend responsibilities separate.
+10. Every persistent feature must include tests.
+11. Never modify unrelated code during a feature change.
+12. Never manually edit an already-deployed migration.
+13. Production behavior must be reproducible from Git.
+
+---
+
+## 2. Project Initialization from Scratch (Code Baru)
+
+Do NOT copy from existing project folders. Every new project must be coded from scratch with a fresh, clean repository while strictly complying with all architectural SOPs.
+
+### Step-by-Step Initialization
+
+1. **Create Directory and Initialize Git**:
+
+```powershell
+mkdir NewProjectName
+cd NewProjectName
+git init
+```
+
+2. **Initialize Base Configuration Files**:
+   Create the required root configuration files matching the architectural standards:
+   - `package.json` — with scripts and dependencies (`hono`, `drizzle-orm`, `zod`, `react`, `vite`, `@cloudflare/workers-types`, `wrangler`, `vitest`, etc.)
+   - `wrangler.jsonc` — Worker name, Hyperdrive bindings, compatibility flags, and static assets
+   - `tsconfig.json` & `drizzle.config.ts`
+   - `vite.config.ts` & `vitest.config.ts`
+   - `.env.example` & `.gitignore`
+   - `AGENTS.md` & `README.md`
+
+3. **Install Dependencies**:
+
+```powershell
+npm install
+```
+
+4. **Scaffold Directory Structure & Architecture Layers**:
+   Build the backend, frontend, database, and test directories strictly according to the structure defined in Section 4.
+
+5. **Generate Bindings and Verify**:
+
+```powershell
+npm run typegen
+npm run typecheck
+npm test
+```
+
+---
+
+## 3. Essential Project Configuration Files
+
+When coding a new project from scratch, ensure these foundational files are defined and configured properly:
+
+| File | Purpose & Configuration |
+|------|-------------------------|
+| `package.json` | Project identity (`name`, `description`, `version`), standard scripts, and runtime/dev dependencies |
+| `wrangler.jsonc` | Worker `name`, Hyperdrive binding (`HYPERDRIVE`), other bindings (KV, R2, DO, AI, Queues), `vars.APP_NAME`, `secrets.required`, `observability.enabled`, and assets configuration |
+| `drizzle.config.ts` | Drizzle ORM configuration pointing to schema (`src/database/schema/index.ts`) and migrations |
+| `tsconfig.json` | TypeScript configuration with strict mode and path aliases (e.g. `@/*`) |
+| `vite.config.ts` | React + Vite frontend configuration and dev server proxy |
+| `vitest.config.ts` | Vitest testing setup for unit tests and Cloudflare Worker integration tests |
+| `.env.example` | Template for environment variable keys only (never real secrets) |
+| `src/config/app.ts` | Centralized application configuration, URLs, and constants |
+| `worker-configuration.d.ts` | Generated Cloudflare environment types (`npm run typegen`) |
+| `AGENTS.md` | Architecture rules and SOP documentation for AI coding agents |
+
+---
+
+## 4. Project Structure
+
+```text
+NewProjectName/
+├── .gitignore
+├── .env.example
+├── AGENTS.md
+├── README.md
+├── drizzle.config.ts
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+├── vitest.config.ts
+├── wrangler.jsonc
+├── worker-configuration.d.ts
+│
+├── scripts/
+│   └── setup.ps1
+│
+├── src/
+│   ├── index.ts
+│   │
+│   ├── app/
+│   │   ├── app.ts
+│   │   ├── Env.ts
+│   │   │
+│   │   ├── Controllers/
+│   │   │   ├── AuthController.ts
+│   │   │   └── UserController.ts
+│   │   │
+│   │   ├── DurableObjects/
+│   │   │   ├── RateLimiter.ts
+│   │   │   └── __init__.ts
+│   │   │
+│   │   ├── Exceptions/
+│   │   │   ├── AuthenticationException.ts
+│   │   │   ├── AuthorizationException.ts
+│   │   │   ├── DuplicateUserEmailError.ts
+│   │   │   ├── Handler.ts
+│   │   │   ├── HttpException.ts
+│   │   │   ├── NotFoundException.ts
+│   │   │   └── ValidationException.ts
+│   │   │
+│   │   ├── Middleware/
+│   │   │   ├── Auth.ts
+│   │   │   ├── Global.ts
+│   │   │   └── RateLimit.ts
+│   │   │
+│   │   ├── Models/
+│   │   │   └── User.ts
+│   │   │
+│   │   ├── Repositories/
+│   │   │   ├── AuthRepository.ts
+│   │   │   ├── RateLimitRepository.ts
+│   │   │   └── UserRepository.ts
+│   │   │
+│   │   ├── Requests/
+│   │   │   ├── RequestValidator.ts
+│   │   │   ├── AuthRequest.ts
+│   │   │   └── UserRequest.ts
+│   │   │
+│   │   └── Services/
+│   │       ├── AppServiceProvider.ts
+│   │       ├── AuthService.ts
+│   │       └── UserService.ts
+│   │
+│   ├── config/
+│   │   └── app.ts
+│   │
+│   ├── database/
+│   │   ├── schema/
+│   │   │   └── index.ts
+│   │   ├── migrations/
+│   │   │   └── *.sql
+│   │   └── seeders/
+│   │       └── seed.sql
+│   │
+│   ├── helpers/
+│   │   ├── response.ts
+│   │   ├── pagination.ts
+│   │   └── logger.ts
+│   │
+│   ├── routes/
+│   │   ├── api.ts
+│   │   ├── auth.ts
+│   │   ├── rate-limit.ts
+│   │   ├── users.ts
+│   │   └── web.ts
+│   │
+│   └── frontend/
+│       ├── index.html
+│       ├── public/                     # Direct public files only
+│       │   ├── favicon.ico
+│       │   ├── robots.txt
+│       │   └── manifest.webmanifest
+│       └── src/
+│           ├── App.tsx
+│           ├── main.tsx
+│           ├── index.css
+│           │
+│           ├── assets/                 # Source assets imported by React/Vite
+│           │   ├── images/
+│           │   ├── icons/
+│           │   ├── logos/
+│           │   ├── fonts/
+│           │   └── illustrations/
+│           │
+│           ├── components/
+│           │   ├── common/
+│           │   ├── forms/
+│           │   ├── layout/
+│           │   └── ui/
+│           │
+│           ├── features/
+│           │   ├── auth/
+│           │   └── users/
+│           │
+│           ├── hooks/
+│           ├── lib/
+│           ├── pages/
+│           ├── routes/
+│           ├── services/
+│           ├── types/
+│           └── utils/
+│
+├── dist/                               # Generated by Vite/build; never edit manually
+│   ├── index.html
+│   └── assets/
+│
+└── tests/
+    ├── app.test.ts
+    ├── auth-service.test.ts
+    ├── user-service.test.ts
+    └── worker.integration.test.ts
+```
+
+---
+
+## 5. Mandatory Backend Request Flow
+
+Every persistent feature MUST follow this exact flow:
+
+```text
+HTTP Request
+   ↓
+Route
+   ↓
+Request Schema / Zod
+   ↓
+Controller
+   ↓
+Service
+   ↓
+Repository
+   ↓
+Drizzle ORM
+   ↓
+Cloudflare Hyperdrive (HYPERDRIVE)
+   ↓
+PostgreSQL
+```
+
+Responses must flow back through safe application resource types.
+
+```text
+PostgreSQL row
+   ↓
+Repository
+   ↓
+Service mapping
+   ↓
+Safe Resource
+   ↓
+Controller
+   ↓
+API Response
+```
+
+Raw database rows MUST NOT be returned directly to controllers or clients when they contain internal fields.
+
+---
+
+## 6. Layer Contracts
+
+### Routes
+
+Routes are responsible only for HTTP route definitions and middleware composition.
+
+Rules:
+
+- One file per resource.
+- Use `new Hono<AppEnv>()`.
+- Attach middleware at route level.
+- Call controller handlers.
+- Follow Hono 5 wildcard rules (see "Hono 5 Standard"): a `*` at the end of a segment is a wildcard that may match nothing; a `*` in the middle of a segment is not a wildcard; a segment containing only `*` matches one non-empty segment. Never register an optional parameter right after a wildcard (e.g. `/files/*/:name?`).
+- Do not register dedicated `HEAD` handlers — Hono handles `HEAD` from the matching `GET` handler.
+- Do not perform business logic.
+- Do not import Drizzle.
+- Do not import database schema.
+- Do not access PostgreSQL or Hyperdrive directly.
+- Do not instantiate repositories manually.
+- Do not create service instances directly unless through the approved service provider.
+
+Example:
+
+```ts
+routes.get(
+  '/:id',
+  auth,
+  ...UserController.show
+)
+```
+
+---
+
+### Requests
+
+Every endpoint accepting input MUST have a Zod schema.
+
+Rules:
+
+- One request file per resource or domain.
+- Use explicit schemas per action.
+- Validate `json`, `param`, `query`, and `header` input.
+- Never trust `c.req.json()`, query params, route params or headers without validation.
+- In Hono 5 `c.req.json()` returns `unknown` (not `any`): read validated bodies via `c.req.valid('json')`, or pass an explicit type parameter — never cast the result to `any`.
+- `c.req.query()` / `c.req.queries()` without a key may contain `undefined` values in Hono 5: narrow them or use validated query input.
+- Request validation errors return HTTP `422`.
+
+Expected validation response:
+
+```json
+{
+  "message": "The given data was invalid.",
+  "errors": {
+    "email": ["Invalid email address."]
+  }
+}
+```
+
+---
+
+### Controllers
+
+Controllers are HTTP adapters only.
+
+Responsibilities:
+
+1. Read validated input.
+2. Resolve the required service.
+3. Call service method.
+4. Convert application output to HTTP response.
+
+Controllers MUST NOT:
+
+- query PostgreSQL;
+- import schema tables;
+- call Drizzle;
+- contain major business rules;
+- hash passwords;
+- generate raw SQL;
+- pass a non-JSON-serializable value (`undefined`, a function, a symbol) to `c.json()` — in Hono 5 that throws `TypeError`; always return a serializable object/array;
+- perform long data transformations.
+
+---
+
+### Services
+
+Services contain business logic.
+
+Rules:
+
+- No Hono `Context` dependency.
+- No `Request` or `Response` dependency.
+- Accept plain typed values.
+- Return plain typed values.
+- Enforce business rules.
+- Enforce application invariants.
+- Map database rows to safe resources.
+- Coordinate multiple repositories when needed.
+- Throw typed application/domain exceptions.
+
+A service should be reusable outside HTTP.
+
+---
+
+### Repositories
+
+Repositories own persistence logic.
+
+Rules:
+
+- All Drizzle queries belong here.
+- All PostgreSQL persistence logic belongs here.
+- Return typed database rows or persistence results.
+- Use schema inference:
+
+```ts
+typeof users.$inferSelect
+typeof users.$inferInsert
+```
+
+- Do not return HTTP responses.
+- Do not depend on Hono Context.
+- Throw typed persistence/domain errors when appropriate.
+
+---
+
+### Models
+
+Models define domain-facing types.
+
+A model SHOULD contain:
+
+- raw database row type;
+- insert/update types where useful;
+- safe API resource type;
+- mapping helper when useful.
+
+Sensitive properties such as these MUST NOT appear in public resource types:
+
+```text
+passwordHash
+refreshTokenHash
+secret
+internalNotes
+privateKey
+```
+
+---
+
+## 7. Naming Convention
+
+All projects MUST use one naming convention consistently.
+
+### TypeScript
+
+Classes and components:
+
+```text
+PascalCase
+UserService
+UserRepository
+LoginPage
+UserCard
+```
+
+Variables and functions:
+
+```text
+camelCase
+currentUser
+getUserById
+```
+
+Constants:
+
+```text
+UPPER_SNAKE_CASE
+MAX_LOGIN_ATTEMPTS
+DEFAULT_PAGE_SIZE
+```
+
+Files containing classes:
+
+```text
+PascalCase.ts
+UserService.ts
+UserRepository.ts
+```
+
+Route files:
+
+```text
+kebab-case.ts
+user-sessions.ts
+password-resets.ts
+```
+
+React feature folders:
+
+```text
+kebab-case
+user-profile/
+order-history/
+```
+
+### Database
+
+Tables:
+
+```text
+snake_case plural
+users
+user_sessions
+order_items
+```
+
+Columns:
+
+```text
+snake_case
+created_at
+updated_at
+user_id
+```
+
+Foreign keys:
+
+```text
+<singular_resource>_id
+user_id
+order_id
+```
+
+### API Routes
+
+Use plural REST resource names:
+
+```text
+/api/users
+/api/orders
+/api/order-items
+```
+
+Avoid verbs unless the endpoint represents an explicit action:
+
+```text
+POST /api/auth/login
+POST /api/auth/logout
+POST /api/orders/:id/cancel
+```
+
+---
+
+## 8. Database Rules
+
+The Drizzle schema in PostgreSQL is the database source of truth.
+
+Location:
+
+```text
+src/database/schema/index.ts
+```
+
+Rules:
+
+1. Do not manually change production tables outside migrations.
+2. Generate migrations from schema changes.
+3. Never manually edit a migration that has already been applied remotely.
+4. Never delete an already-deployed migration.
+5. If production needs a correction, create a new migration.
+6. Keep migrations committed to Git.
+7. Review generated SQL before applying remotely.
+8. Never run destructive remote migrations casually.
+9. Back up/export important production data before risky schema changes.
+10. Use `timestamp with time zone` and UTC for persisted instants.
+
+Workflow:
+
+```powershell
+# 1. Update schema
+# src/database/schema/index.ts
+
+# 2. Generate migration
+npm run db:generate
+
+# 3. Review generated SQL
+
+# 4. Apply locally
+npm run db:migrate
+
+# 5. Run tests
+npm test
+
+# 6. Apply the migration to production
+#    DATABASE_URL must point at the production PostgreSQL database
+#    npm run db:migrate
+```
+
+---
+
+## 9. PostgreSQL Setup (Cloudflare Hyperdrive)
+
+PostgreSQL ialah satu-satunya database aplikasi. Worker mencapai PostgreSQL melalui **Cloudflare Hyperdrive** (`HYPERDRIVE`), dan Drizzle ORM menggunakan driver `pg` (`drizzle-orm/node-postgres`).
+
+Cadangan provider: **Neon** (free tier, sesuai production). Untuk local tanpa admin/Docker, projek ini menyediakan `npm run pg:start` (embedded PostgreSQL, data dalam `.pgdata`, database `hono_laravel` + `hono_laravel_test`) dan `npm run pg:stop`. Mana-mana PostgreSQL 14+ juga boleh digunakan.
+
+### 9.1 Sediakan Database
+
+1. Cipta PostgreSQL (contoh: Neon project) dan salin connection string.
+2. Simpan connection string pembangunan dalam `.env`:
+
+```env
+DATABASE_URL=postgres://user:password@host/database?sslmode=require
+```
+
+3. Jalankan migrasi dan seed:
+
+```powershell
+npm run db:migrate
+npm run db:seed
+```
+
+### 9.2 Hyperdrive Binding
+
+Cipta konfigurasi Hyperdrive untuk production:
+
+```powershell
+npx wrangler hyperdrive create hono-laravel --connection-string="postgres://user:password@host/database?sslmode=require"
+```
+
+Masukkan `id` yang dipulangkan ke `wrangler.jsonc`:
+
+```jsonc
+{
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "postgres://hono_laravel:hono_laravel@127.0.0.1:5432/hono_laravel"
+    }
+  ]
+}
+```
+
+- `binding` mesti nama pemboleh ubah JavaScript yang sah (`HYPERDRIVE`).
+- Akses dalam Worker: `env.HYPERDRIVE.connectionString`.
+- Type: `Hyperdrive` (dihasilkan oleh `npm run typegen` ke `worker-configuration.d.ts`).
+- Local dev: tetapkan `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` dalam shell, atau guna `localConnectionString`.
+
+### 9.3 Connection Lifecycle dalam Worker
+
+Workers menutup socket pada akhir setiap request. Jangan simpan `pg.Pool` dalam module state.
+
+- Satu `pg.Client` per request melalui `src/database/client.ts`.
+- `connectDb()` membuka socket secara lazy; `close()` dipanggil dalam middleware `database` sebelum response dipulangkan.
+- Hyperdrive mengurus pooling sebenar di edge.
+- Queue consumer mencipta client sendiri dan menutupnya dalam `finally`.
+
+Jangan buat:
+
+```ts
+// Salah: socket tidak kekal antara request dan Pool akan menyimpan client mati.
+const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString })
+```
+
+### 9.4 Query
+
+Guna query berparameter (`$1`, `$2`, ...). Jangan interpolasi nilai pengguna ke dalam SQL string.
+
+```ts
+const { rows } = await client.query(
+  'SELECT id, email FROM users WHERE email = $1 LIMIT 1',
+  [email]
+)
+```
+
+Untuk Drizzle, semua akses mesti melalui repository:
+
+```ts
+const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1)
+```
+
+### 9.5 Migrations
+
+```powershell
+npm run db:generate   # jana SQL daripada schema Drizzle
+npm run db:migrate    # apply ke DATABASE_URL
+npm run db:push       # prototyping sahaja
+npm run db:studio     # Drizzle Studio
+```
+
+Naming convention migrasi: `0000_init.sql`, `0001_<name>.sql`, dan seterusnya.
+
+### 9.6 Backup dan Delete (hati-hati)
+
+```powershell
+# Backup sebelum perubahan berisiko
+pg_dump "$env:DATABASE_URL" --format=custom --file=backup.dump
+
+# Padam Worker (database kekal)
+npx wrangler delete your-worker-name
+```
+
+Jangan drop database production tanpa backup yang disahkan.
+
+---
+
+## 10. Environment, Vars, Secrets and Bindings
+
+Environment configuration MUST be separated by purpose.
+
+### Local-only development values
+
+Use:
+
+```text
+.env
+```
+
+Never commit `.env`.
+
+### Example environment file
+
+Commit:
+
+```text
+.env.example
+```
+
+It should contain keys only, never real secrets.
+
+Example:
+
+```env
+APP_NAME=
+APP_URL=
+JWT_SECRET=
+```
+
+### Cloudflare non-secret variables
+
+Use `vars` in `wrangler.jsonc`.
+
+Example:
+
+```jsonc
+{
+  "vars": {
+    "APP_NAME": "Example App",
+    "APP_ENV": "production"
+  }
+}
+```
+
+### Cloudflare secrets
+
+Secrets MUST use Wrangler secret storage:
+
+```powershell
+npx wrangler secret put JWT_SECRET
+```
+
+Never store production secrets in:
+
+- Git;
+- `wrangler.jsonc`;
+- source files;
+- frontend code;
+- `.env.example`.
+
+### Bindings
+
+Bindings seperti:
+
+```text
+Hyperdrive (PostgreSQL)
+KV
+R2
+Queues
+Durable Objects
+Workers AI
+Analytics Engine
+```
+
+wajib ditype dalam `src/app/Env.ts` (atau guna generated `worker-configuration.d.ts`).
+
+### 10.1 Senarai Binding Cloudflare (Config + Type)
+
+Semua binding diisytihar dalam `wrangler.jsonc`, dan diakses dalam Worker sebagai `env.<BINDING_NAME>`:
+
+#### Hyperdrive (PostgreSQL)
+
+```jsonc
+{
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "postgres://hono_laravel:hono_laravel@127.0.0.1:5432/hono_laravel"
+    }
+  ]
+}
+```
+
+Type: `Hyperdrive`. Property: `connectionString`. Digunakan dengan `pg` (`drizzle-orm/node-postgres`) melalui helper `src/database/client.ts`.
+
+#### KV (key-value global)
+
+```jsonc
+{
+  "kv_namespaces": [
+    { "binding": "KV", "id": "<namespace-id>" }
+  ]
+}
+```
+
+Type: `KVNamespace`. API: `get()`, `put()`, `list()`, `delete()`.
+
+#### R2 (object storage)
+
+```jsonc
+{
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "my-bucket" }
+  ]
+}
+```
+
+Type: `R2Bucket`. API: `get()`, `put()`, `delete()`, `list()`.
+
+#### Queues (messaging)
+
+```jsonc
+{
+  "queues": {
+    "producers": [
+      { "queue": "my-queue", "binding": "MY_QUEUE" }
+    ],
+    "consumers": [
+      { "queue": "my-queue", "max_batch_size": 10, "max_batch_timeout": 5 }
+    ]
+  }
+}
+```
+
+Producer type: `Queue`. API: `send()`, `sendBatch()`. Consumer guna `queue` handler.
+
+#### Durable Objects
+
+```jsonc
+{
+  "durable_objects": {
+    "bindings": [
+      { "name": "MY_DURABLE_OBJECT", "class_name": "MyDurableObject" }
+    ]
+  }
+}
+```
+
+Type: `DurableObjectNamespace`. API: `get()`, `getByName()`, `getById()`.
+
+#### Workers AI
+
+```jsonc
+{ "ai": { "binding": "AI" } }
+```
+
+Type: `Ai`. API: `env.AI.run("@cf/meta/llama-3.1-8b-instruct", { prompt: "..." })`.
+
+#### Hyperdrive (akses DB luaran)
+
+```jsonc
+{
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "<local-conn-string>"
+    }
+  ]
+}
+```
+
+Type: `Hyperdrive`. Property: `env.HYPERDRIVE.connectionString`, `.host`, `.user`, `.password`, `.database`, `.port`.
+
+#### Secrets (wajib vs optional)
+
+```jsonc
+{
+  "secrets": {
+    "required": ["JWT_SECRET"]
+  }
+}
+```
+
+Wrangler akan fail deploy jika secret required tiada. Setiap secret didaftar via:
+
+```powershell
+npx wrangler secret put JWT_SECRET
+```
+
+### 10.2 Rujukan Lengkap `wrangler.jsonc`
+
+```jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-app",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-02-04",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": { "APP_NAME": "my-app" },
+  "secrets": { "required": ["JWT_SECRET"] },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "postgres://hono_laravel:hono_laravel@127.0.0.1:5432/hono_laravel"
+    }
+  ],
+  "kv_namespaces": [],
+  "r2_buckets": [],
+  "queues": {},
+  "ai": {},
+  "durable_objects": {}
+}
+```
+
+Selepas ubah `wrangler.jsonc` (bindings/vars), sentiasa jalankan:
+
+```powershell
+npm run typegen
+```
+
+Supaya `worker-configuration.d.ts` menjana type terkini untuk semua bindings.
+
+---
+
+## 11. Authentication Standard
+
+Authentication implementation MUST be explicit and consistent.
+
+Default standard:
+
+- Passwords are stored only as secure password hashes.
+- Plain passwords are never logged.
+- JWT secrets live in Cloudflare secrets.
+- Authentication middleware validates tokens before protected handlers.
+- Authorization is separate from authentication.
+- Sensitive token information must never be returned unnecessarily.
+
+Recommended access-token payload:
+
+```ts
+type AuthTokenPayload = {
+  sub: string
+  role: string
+  iat: number
+  exp: number
+}
+```
+
+Rules:
+
+1. `sub` is the authenticated user ID.
+2. Do not place password hashes or sensitive personal data in JWT payloads.
+3. Token expiry MUST be configured explicitly.
+4. Protected routes MUST use auth middleware.
+5. Role checks MUST happen in authorization middleware or service business rules.
+6. A user must never be able to access another user's protected data merely by changing an ID parameter.
+7. Authentication errors return `401`.
+8. Authorization errors return `403`.
+9. Issue/verify JWTs only with `sign()` / `verify()` from `hono/jwt` (current standard in Hono 5, default `HS256`); include `exp` in the payload — `verify()` checks `exp`/`nbf`/`iat` when present. Secrets come from `c.env`, never hardcode them.
+10. If signed cookies are ever introduced (`hono/cookie`), remember Hono 5 signs the cookie name together with the value: v4-issued signed cookies will not verify — treat verification failure as a missing cookie and re-set it.
+
+Example:
+
+```text
+401 = user is not authenticated
+403 = user is authenticated but not allowed
+```
+
+If refresh tokens are introduced:
+
+- store refresh tokens securely;
+- preferably store token hashes rather than plaintext;
+- support revocation;
+- rotate refresh tokens when appropriate.
+
+---
+
+## 12. Authorization Rules
+
+Authorization must never depend only on frontend controls.
+
+Frontend hiding a button is NOT security.
+
+Every protected action must be enforced on the backend.
+
+Examples:
+
+```text
+Admin-only action
+Owner-only record access
+Manager-or-admin action
+User can access own profile only
+```
+
+Use explicit policies in services or authorization helpers.
+
+---
+
+## 13. API Response Contract
+
+All API responses MUST follow predictable shapes.
+
+### Single resource
+
+```json
+{
+  "data": {
+    "id": "123"
+  }
+}
+```
+
+### Resource list
+
+```json
+{
+  "data": []
+}
+```
+
+### Paginated list
+
+```json
+{
+  "data": [],
+  "meta": {
+    "page": 1,
+    "perPage": 20,
+    "total": 100,
+    "lastPage": 5
+  }
+}
+```
+
+### Validation error
+
+```json
+{
+  "message": "The given data was invalid.",
+  "errors": {
+    "field": ["Reason."]
+  }
+}
+```
+
+### Not found
+
+```json
+{
+  "message": "Resource not found."
+}
+```
+
+### Unauthenticated
+
+```json
+{
+  "message": "Unauthenticated."
+}
+```
+
+### Forbidden
+
+```json
+{
+  "message": "Forbidden."
+}
+```
+
+### Conflict
+
+```json
+{
+  "message": "Resource already exists."
+}
+```
+
+### Unexpected server error
+
+Production:
+
+```json
+{
+  "message": "Internal server error.",
+  "requestId": "..."
+}
+```
+
+Never return raw stack traces in production.
+
+---
+
+## 14. HTTP Status Codes
+
+Use these conventions:
+
+| Code | Usage |
+|------|-------|
+| `200` | Successful read/update/action |
+| `201` | Resource created |
+| `204` | Successful action with no response body |
+| `400` | Invalid request outside validation semantics |
+| `401` | Unauthenticated |
+| `403` | Authenticated but forbidden |
+| `404` | Resource not found |
+| `409` | Conflict |
+| `422` | Validation error |
+| `429` | Rate limited |
+| `500` | Unexpected server error |
+
+---
+
+## 15. Pagination, Search, Filter and Sort
+
+Use consistent query parameter names.
+
+Default pagination:
+
+```text
+?page=1
+&perPage=20
+```
+
+Search:
+
+```text
+?search=yusri
+```
+
+Sorting:
+
+```text
+?sort=createdAt
+&order=desc
+```
+
+Filters:
+
+```text
+?status=active
+?role=admin
+```
+
+Rules:
+
+- Default `page`: `1`.
+- Default `perPage`: `20`.
+- Set a maximum `perPage`, recommended `100`.
+- Validate query params with Zod.
+- Only allow whitelisted sort columns.
+- Never directly interpolate user-provided sort/filter values into raw SQL.
+
+---
+
+## 16. Delete Convention
+
+Default REST behavior:
+
+```text
+DELETE /api/resources/:id
+```
+
+Successful deletion:
+
+```text
+204 No Content
+```
+
+Choose deletion strategy per resource:
+
+### Hard delete
+
+Use when permanent deletion is safe and expected.
+
+### Soft delete
+
+Use for important business records when historical/audit recovery matters.
+
+Recommended field:
+
+```text
+deleted_at
+```
+
+Never implement soft delete inconsistently across repository queries.
+
+---
+
+## 17. Frontend Architecture — React + Vite
+
+React is the standard frontend for this template.
+
+Frontend root:
+
+```text
+src/frontend/src/
+```
+
+Recommended structure:
+
+```text
+src/frontend/src/
+├── App.tsx
+├── main.tsx
+├── index.css
+│
+├── assets/
+│   ├── images/
+│   ├── icons/
+│   ├── logos/
+│   ├── fonts/
+│   └── illustrations/
+│
+├── components/
+│   ├── common/
+│   ├── forms/
+│   ├── layout/
+│   └── ui/
+│
+├── features/
+│   ├── auth/
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   └── types.ts
+│   └── users/
+│
+├── hooks/
+├── lib/
+├── pages/
+├── routes/
+├── services/
+├── types/
+└── utils/
+```
+
+### Frontend Asset Convention
+
+There are three different asset locations with different purposes:
+
+```text
+src/frontend/src/assets/
+public/
+dist/
+```
+
+#### `src/frontend/src/assets/`
+
+This is the default location for application source assets that are imported by React or TypeScript.
+
+Examples:
+
+```text
+src/frontend/src/assets/images/
+src/frontend/src/assets/icons/
+src/frontend/src/assets/logos/
+src/frontend/src/assets/fonts/
+src/frontend/src/assets/illustrations/
+```
+
+Import assets through Vite:
+
+```tsx
+import logo from '@/assets/logos/logo.svg'
+import heroImage from '@/assets/images/hero.webp'
+```
+
+Use this location for most application images, SVGs, fonts, icons and illustrations.
+
+Benefits:
+
+- Vite fingerprints/hash-names generated files;
+- unused assets can be excluded from the bundle;
+- imports are validated during build;
+- cache-busting is handled automatically.
+
+#### `public/`
+
+Use `src/frontend/public/` only for files that must keep a stable direct URL and should not be processed as normal module imports.
+
+Typical examples:
+
+```text
+favicon.ico
+robots.txt
+manifest.webmanifest
+public verification files
+```
+
+Do not place normal React application images in `public/` by default.
+
+#### `dist/`
+
+`dist/` is generated build output.
+
+It is NOT a source-code or source-asset directory.
+
+Typical output:
+
+```text
+dist/
+├── index.html
+└── assets/
+    ├── index-<hash>.js
+    ├── index-<hash>.css
+    ├── logo-<hash>.svg
+    └── image-<hash>.webp
+```
+
+Rules:
+
+1. Never manually edit files inside `dist/`.
+2. Never use `dist/` as the source location for React assets.
+3. `dist/` must be reproducible by running the build command.
+4. `dist/` should normally be ignored by Git unless the deployment method explicitly requires committed build artifacts.
+5. Cloudflare should serve the generated build output, not `src/frontend/src/`.
+6. Source assets belong in `src/frontend/src/assets/`.
+7. Direct static public files belong in `src/frontend/public/`.
+
+Default flow:
+
+```text
+src/frontend/src/assets/
+        ↓
+     Vite build
+        ↓
+dist/assets/
+        ↓
+Cloudflare serves production assets
+```
+
+### Frontend responsibilities
+
+Frontend handles:
+
+- UI rendering;
+- client-side state;
+- forms;
+- API interaction;
+- navigation;
+- loading states;
+- user-facing validation feedback.
+
+Frontend MUST NOT:
+
+- contain database code;
+- contain Cloudflare PostgreSQL or Hyperdrive access;
+- contain secrets;
+- enforce security by itself;
+- duplicate backend business rules unnecessarily.
+
+---
+
+## 18. React Component Rules
+
+Prefer small, reusable components.
+
+Good:
+
+```text
+OrderTable
+OrderForm
+StatusBadge
+DashboardCard
+ConfirmDialog
+```
+
+Avoid giant pages containing all UI and logic in one component.
+
+Recommended rule:
+
+```text
+Page
+  ↓
+Feature components
+  ↓
+Reusable UI components
+```
+
+Page components should primarily coordinate feature components.
+
+---
+
+## 19. Feature-Based Frontend Structure
+
+Business-domain code should live near its feature.
+
+Example:
+
+```text
+features/orders/
+├── components/
+│   ├── OrderForm.tsx
+│   └── OrderTable.tsx
+├── hooks/
+│   └── useOrders.ts
+├── services/
+│   └── orderApi.ts
+└── types.ts
+```
+
+Shared generic UI belongs under:
+
+```text
+components/ui/
+components/common/
+```
+
+Do not put business-specific components inside generic UI folders.
+
+---
+
+## 20. Frontend API Layer
+
+Do not scatter raw `fetch()` calls throughout React components.
+
+Use an API service layer.
+
+Example:
+
+```text
+services/api.ts
+features/users/services/userApi.ts
+```
+
+Example responsibility:
+
+```ts
+export async function getUser(id: string) {
+  return api.get(`/api/users/${id}`)
+}
+```
+
+React components call feature services or hooks rather than manually rebuilding API logic.
+
+---
+
+## 21. Frontend Error Handling
+
+Every data-driven page SHOULD handle:
+
+```text
+idle
+loading
+success
+empty
+error
+```
+
+Forms SHOULD handle:
+
+- field validation;
+- backend `422` errors;
+- disabled submission while submitting;
+- visible submission errors;
+- success state where appropriate.
+
+Never silently swallow API errors.
+
+---
+
+## 22. Frontend Type Safety
+
+Avoid `any`.
+
+Prefer shared API-facing TypeScript types where practical.
+
+Example:
+
+```ts
+export type UserResource = {
+  id: string
+  name: string
+  email: string
+}
+```
+
+Frontend types represent safe API shapes, not database rows.
+
+---
+
+## 23. Frontend Environment Rules
+
+Only expose variables intentionally safe for browser use.
+
+Never expose:
+
+```text
+JWT_SECRET
+DATABASE_ID secrets
+API private keys
+private service credentials
+```
+
+Frontend-accessible environment values must use the Vite-safe convention where required.
+
+---
+
+## 24. UI Quality Standard
+
+New UI must be:
+
+- responsive;
+- accessible;
+- visually consistent;
+- usable on mobile and desktop;
+- free from unnecessary decorative clutter;
+- consistent in spacing and typography;
+- explicit about loading and error states.
+
+Avoid AI-generated UI patterns that create:
+
+- excessive gradients;
+- too many cards;
+- meaningless icons;
+- huge empty hero sections;
+- inconsistent spacing;
+- unnecessary animation;
+- random colors.
+
+Prefer a professional application UI.
+
+### Prohibited Vibe-Coded Clutter & Anti-Patterns (30 Reasons Your Site Looks Vibe-Coded)
+
+DO NOT use any of these 30 cliché AI/vibe-coded design patterns:
+
+1. **Harsh gradients** — no abrasive multi-stop neon or harsh linear/radial gradient overlays.
+2. **Lucide icons** — do not spam default Lucide icons indiscriminately on every single element.
+3. **Pure white background** — avoid stark uncalibrated `#ffffff` canvases without contrast, depth, or elevation.
+4. **Rainbow coloring** — do not mix disparate, incoherent accent hues without a deliberate brand hierarchy.
+5. **Drop shadows** — avoid harsh, heavy, ungrounded drop shadows; use diffuse ambient lighting or subtle borders.
+6. **3 feature cards in a row** — avoid cookie-cutter 3-column feature card landing page layouts.
+7. **Emojis** — do not use emojis as UI icons or structural heading decoration.
+8. **Liquid glass** — avoid gimmicky fluid/liquid glass effects that destroy contrast and legibility.
+9. **Em dashes** — avoid overusing em dashes (—) in marketing copy and headlines.
+10. **Inter/Geist/Space Grotesk** — avoid generic overused AI startup font stacks; prefer platform system fonts (`system-ui`, `-apple-system`, `SF Pro`).
+11. **Colored left stripe** — avoid 3px colored borders on the left side of cards/callouts.
+12. **Fake testimonials** — no fictional quote blocks, generated avatars, or filler social proof.
+13. **Bento grids** — avoid generic bento-box layouts that serve novelty rather than content hierarchy.
+14. **Terminal window** — do not display fake macOS terminal windows with red/yellow/green traffic light dots for non-CLI apps.
+15. **“It’s not X, it’s Y”** — avoid cliché marketing headline formulas.
+16. **Checkmark bullets** — avoid endless rows of green checkmark bullet points for basic features.
+17. **3 pricing tiers** — do not insert copy-pasted 3-tier pricing tables with a highlighted "Most Popular" card when irrelevant.
+18. **No real product demos** — do not substitute real, interactive functionality with vague abstract illustrations.
+19. **Soft corner radius** — avoid excessively bubbly, pill-blobed cards where precise architectural structure is needed.
+20. **Purple and black** — avoid cliché "AI dark mode" purple-and-black gradient palettes.
+21. **No skeleton loaders** — do not cause sudden layout shift; always provide smooth skeleton or deliberate loading states.
+22. **Radial orbs** — no floating blurry glowing radial balls/orbs in the background.
+23. **Dot grids** — no generic dot matrix or mesh canvas patterns.
+24. **Sparkle icons** — do not put AI sparkle / magic star icons (✨) across buttons and headers.
+25. **Animated arrows** — no bouncing or oscillating CTA arrows.
+26. **No TOS** — never omit actual Terms of Service links/provisions.
+27. **No privacy policy** — never omit actual Privacy Policy links/provisions.
+28. **Hover animations** — avoid gratuitous hover jumps, wobbles, and distracting micro-zooms.
+29. **Neon colors** — no abrasive high-saturation neon greens, cyans, or hot pinks.
+30. **Basic pastel colors** — avoid washed-out, low-contrast pastel backgrounds.
+
+---
+
+## 25. Logging Standard
+
+Every request SHOULD have a request ID.
+
+Log structured data rather than random strings.
+
+Example:
+
+```json
+{
+  "level": "error",
+  "requestId": "abc123",
+  "method": "POST",
+  "path": "/api/orders",
+  "message": "Failed to create order"
+}
+```
+
+Never log:
+
+```text
+passwords
+JWT tokens
+refresh tokens
+API secrets
+private keys
+full card/payment data
+```
+
+Production errors should be diagnosable using `requestId`.
+
+### 25.1 Observability Cloudflare (Workers)
+
+Enable observability dalam `wrangler.jsonc`:
+
+```jsonc
+{
+  "observability": { "enabled": true }
+}
+```
+
+Apabila enabled, logs (`console.log()`) + uncaught exceptions + metadata request auto-ingest ke dashboard Workers Logs.
+
+#### Alat Observability
+
+| Tool | Fungsi | Ketersediaan |
+|---|---|---|
+| Workers Logs (dashboard) | Auto-ingest, filter, analisa logs | Semua plan |
+| `npx wrangler tail` | Real-time logs ke terminal | Semua plan |
+| Tail Workers | Custom filter/sampling/transform telemetry | Paid & Enterprise |
+| Workers Logpush | Export logs ke destination luaran (R2, dll) | Paid |
+| Analytics Engine | Custom business metrics, SQL query | Semua plan |
+
+#### Real-time debugging
+
+```powershell
+npx wrangler tail
+```
+
+Guna untuk investigate exceptions masa nyata.
+
+#### Workers Metrics
+
+View dalam dashboard: **Workers & Pages** → pilih Worker → Metrics.
+
+Chart penting: Requests (total/success/errors), Subrequests, Wall time, CPU time, Execution duration (GB-seconds), Memory usage (128 MB isolate limit).
+
+Invocation statuses (bukan HTTP status):
+
+```text
+Success
+Client disconnected
+Worker threw exception      → error code 1101
+Exceeded resources          → 1102, 1027
+Internal error
+```
+
+#### Logpush (export logs)
+
+Config:
+
+```jsonc
+{
+  "logpush": true
+}
+```
+
+Hantar `workers_trace_events` (metadata + console.log + uncaught exceptions) ke destination luaran. Support filters + sampling. Had: logs + exceptions gabungan 16,384 aksara sebelum dipotong.
+
+#### Rules Observability
+
+- Jangan log: passwords, JWT tokens, refresh tokens, API secrets, private keys, full payment data.
+- Setiap error production boleh dikesan guna `requestId`.
+- Guna structured JSON logs.
+
+---
+
+## 26. Global Error Handling
+
+All uncaught application exceptions must pass through the global exception handler.
+
+Typed exceptions should map to appropriate HTTP status codes.
+
+Examples:
+
+```text
+AuthenticationException → 401
+AuthorizationException → 403
+NotFoundException → 404
+DuplicateResourceException → 409
+ValidationException → 422
+```
+
+Unexpected exceptions:
+
+```text
+500 Internal Server Error
+```
+
+In Hono 5, a non-`Error` value thrown from a handler or middleware (string, plain object) is routed to `app.onError()` wrapped in an `Error` (`err.cause` holds the original value; a thrown string also becomes `err.message`) instead of propagating out of `app.fetch()`. Code must therefore throw `Error` subclasses only (our exception family / `HTTPException`) and must not rely on non-`Error` throws escaping the app. The global handler remains `onError` registered in `src/app/app.ts`.
+
+In production:
+
+- log the internal error;
+- return a safe generic message;
+- include `requestId`;
+- do not return raw stack trace.
+
+---
+
+## 27. Rate Limiting
+
+Rate-limit sensitive endpoints where appropriate.
+
+Typical candidates:
+
+```text
+login
+register
+password reset
+OTP
+public write endpoints
+expensive search endpoints
+```
+
+Rate-limit logic may use:
+
+- Durable Objects (per-user/global coordination — pattern standard dalam `src/app/DurableObjects/`);
+- KV where suitable (read-heavy counters dengan eventual consistency acceptable);
+- repository-backed persistence;
+- Cloudflare platform features.
+
+Rate limiting should return:
+
+```text
+429 Too Many Requests
+```
+
+### 27.1 Durable Object Rate Limiter Pattern
+
+Rate limiter yang perlu coordination kuat (per-user) guna Durable Object:
+
+```text
+src/app/DurableObjects/RateLimiter.ts   # DO class (fetch-based, SQLite storage)
+src/app/Repositories/RateLimitRepository.ts  # wrapper DO calls
+```
+
+Binding DO diaktifkan dalam `wrangler.jsonc`:
+
+```jsonc
+{
+  "durable_objects": {
+    "bindings": [
+      { "name": "RATE_LIMITER", "class_name": "RateLimiter" }
+    ]
+  },
+  "exports": {
+    "RateLimiter": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
+```
+
+Selepas aktifkan binding:
+1. `npm run typegen` — regenerate `worker-configuration.d.ts`.
+2. Update repository guna binding sebenar.
+3. Tambah integration tests untuk DO behavior.
+
+---
+
+## 28. CORS and Security Headers
+
+CORS MUST be configured intentionally.
+
+Do not use unrestricted production CORS unless the project explicitly requires it.
+
+Security-related headers should be centrally configured.
+
+Examples to evaluate:
+
+```text
+Content-Security-Policy
+X-Content-Type-Options
+Referrer-Policy
+Permissions-Policy
+```
+
+Do not blindly copy headers without understanding app requirements.
+
+---
+
+## 29. Testing Strategy
+
+Every persistent feature SHOULD include at least:
+
+1. Service unit tests.
+2. Worker/API integration tests.
+
+Repository behavior should be covered where important.
+
+Testing layers:
+
+```text
+Unit
+  └── Services
+
+Integration
+  └── Hono routes + middleware + PostgreSQL
+
+End-to-end
+  └── Optional for critical user flows
+```
+
+### 29.1 Testing Cloudflare Resources
+
+- **PostgreSQL**: jangan mock database bila behavior yang diuji bergantung pada SQL, constraints, timestamps, transaksi, atau Drizzle mapping — guna integration test PostgreSQL yang sebenar. Tetapkan `TEST_DATABASE_URL` dalam `.env`; `vitest.config.ts` memuatkan `.env` dan mengarahkan Hyperdrive ke database ujian. Tanpa URL, integration tests di-skip. Jangan sekali-kali guna database development/production untuk tests kerana suite ini drop/create tables.
+- **Durable Objects**: gunakan Miniflare (`@cloudflare/vitest-plugin`) untuk mock/test DO behavior termasuk SQLite storage.
+- **Workers AI**: local development masih incur usage — rancang test AI pada gating/logic, bukan panggilan model sebenar.
+- **Queues**: test producer `send()` dan consumer `queue` handler secara berasingan.
+
+---
+
+## 30. Testing Commands
+
+```powershell
+npm run typecheck
+npm test
+npm run test:workers
+```
+
+Before merging/deploying significant work:
+
+```powershell
+npm run typecheck
+npm test
+```
+
+These checks must pass. Build only when requested or when deployment/package output is part of the change.
+
+---
+
+## 31. Adding a New Backend Resource
+
+Example resource: `Orders`.
+
+### Step 1 — Schema
+
+Update:
+
+```text
+src/database/schema/index.ts
+```
+
+### Step 2 — Migration
+
+```powershell
+npm run db:generate
+```
+
+Review the generated SQL.
+
+### Step 3 — Model
+
+Create:
+
+```text
+src/app/Models/Order.ts
+```
+
+Include safe resource type.
+
+### Step 4 — Repository
+
+Create:
+
+```text
+src/app/Repositories/OrderRepository.ts
+```
+
+### Step 5 — Service
+
+Create:
+
+```text
+src/app/Services/OrderService.ts
+```
+
+### Step 6 — Request Schemas
+
+Create:
+
+```text
+src/app/Requests/OrderRequest.ts
+```
+
+### Step 7 — Controller
+
+Create:
+
+```text
+src/app/Controllers/OrderController.ts
+```
+
+### Step 8 — Routes
+
+Create:
+
+```text
+src/routes/orders.ts
+```
+
+Mount inside:
+
+```text
+src/routes/api.ts
+```
+
+### Step 9 — Service Provider
+
+Register the service/repository composition in:
+
+```text
+src/app/Services/AppServiceProvider.ts
+```
+
+### Step 10 — Tests
+
+Add:
+
+```text
+tests/order-service.test.ts
+```
+
+and Worker integration coverage.
+
+### Step 11 — Verify
+
+```powershell
+npm run typecheck
+npm test
+```
+
+---
+
+## 32. Adding a New React Feature
+
+Example feature: `orders`.
+
+Create:
+
+```text
+src/frontend/src/features/orders/
+├── components/
+├── hooks/
+├── services/
+└── types.ts
+```
+
+Then:
+
+1. Create API service functions.
+2. Create feature-level hooks where useful.
+3. Create reusable feature components.
+4. Create/update page.
+5. Add route.
+6. Add loading state.
+7. Add empty state.
+8. Add error state.
+9. Handle validation errors.
+10. Verify responsive behavior.
+
+Do not place all logic directly inside the page component.
+
+---
+
+## 33. Service Provider / Dependency Composition
+
+`AppServiceProvider` is the composition root.
+
+Responsibilities:
+
+- instantiate repositories;
+- instantiate services;
+- inject required environment bindings;
+- expose service factory helpers.
+
+Example conceptual flow:
+
+```text
+c.env
+  ↓
+userServiceFrom(c.env)
+  ↓
+new UserRepository(...)
+  ↓
+new UserService(...)
+```
+
+Controllers should obtain services through these helpers.
+
+This prevents random dependency construction throughout the codebase.
+
+---
+
+## 34. TypeScript Rules
+
+TypeScript strictness should remain enabled.
+
+Rules:
+
+- Avoid `any`.
+- Avoid unsafe casts.
+- Prefer inferred Drizzle types.
+- Prefer explicit public return types for service boundaries.
+- Never suppress TypeScript errors just to make builds pass.
+- Do not add `@ts-ignore` unless there is a documented technical reason.
+- Use `unknown` when data is truly unknown, then validate/narrow it.
+- Keep `"module": "ESNext"` and `"moduleResolution": "Bundler"` in `tsconfig.json`. Hono 5 is ESM-only: `moduleResolution: "node"` cannot resolve `hono/...` subpaths. (`node16`/`nodenext` are the valid alternatives.)
+
+---
+
+## 35. Import Rules
+
+Backend alias:
+
+```text
+@/* → ./src/*
+```
+
+Backend example:
+
+```ts
+import { UserService } from '@/app/Services/UserService'
+```
+
+Frontend alias should point to:
+
+```text
+src/frontend/src
+```
+
+Do not create confusing aliases that mean different things within the same build context without explicit Vite/Vitest configuration.
+
+### Hono 5 import rules
+
+- Import from `hono` and its in-package subpaths only (e.g. `hono/jwt`, `hono/cors`, `hono/secure-headers`, `hono/http-exception`, `hono/factory`, `hono/handler`, `hono/route`, `hono/mount`, `hono/adapter`). Third-party middleware keeps its own package (e.g. `@hono/zod-validator`).
+- Runtime adapters moved out of `hono` in v5. Import them from their own packages:
+
+| Never import (v4) | Import instead (v5) |
+|---|---|
+| `hono/aws-lambda` | `@hono/aws-lambda` |
+| `hono/bun` | `@hono/bun` |
+| `hono/cloudflare-workers` | `@hono/cloudflare-workers` |
+| `hono/deno` | `@hono/deno` |
+| `hono/lambda-edge` | `@hono/lambda-edge` |
+| `hono/netlify` | `@hono/netlify` |
+| `hono/service-worker` | `@hono/service-worker` |
+| `hono/vercel` | `@hono/vercel` |
+
+- `hono/cloudflare-pages` is removed. Serve this project's frontend with Workers static assets (Section 17), never a Pages adapter.
+- For new middleware prefer `defineMiddleware` from `hono/handler` (or `factory.defineMiddleware()`); `createMiddleware` / `factory.createHandlers` from `hono/factory` are deprecated (existing usage may stay, new code must not add more).
+- `defineHandler()` / `composeHandlers()` from `hono/handler` are experimental and not the default pattern here (see "Hono 5 Standard").
+
+---
+
+## 36. Configuration Rules
+
+Application constants belong in:
+
+```text
+src/config/app.ts
+```
+
+Examples:
+
+```text
+APP_NAME
+DEFAULT_PAGE_SIZE
+MAX_PAGE_SIZE
+TOKEN_EXPIRY
+```
+
+Secrets do not belong there.
+
+If a value differs by environment, use environment bindings.
+
+---
+
+## 37. Seed Data Rules
+
+Seed files are intended for local/dev/test bootstrap unless explicitly designed for production.
+
+Location:
+
+```text
+src/database/seeders/
+```
+
+Never put real customer data or production secrets in seeds.
+
+Seeds should be safe to rerun when practical.
+
+---
+
+## 38. Local Development Commands
+
+```powershell
+npm run dev
+```
+
+Starts frontend + backend.
+
+Backend only:
+
+```powershell
+npm run dev:backend
+```
+
+Frontend only:
+
+```powershell
+npm run dev:frontend
+```
+
+Optional production build (not routine verification):
+
+```powershell
+npm run build
+```
+
+The frontend build MUST output production-ready files into:
+
+```text
+dist/
+```
+
+Recommended Vite behavior:
+
+```text
+src/frontend/index.html
+        ↓
+Vite
+        ↓
+dist/index.html
+dist/assets/*
+```
+
+`dist/assets/` is generated automatically from imported JavaScript, CSS, images, fonts and other bundled frontend assets.
+
+Preview:
+
+```powershell
+npm run preview
+```
+
+---
+
+## 39. Local Development Workflow
+
+Recommended workflow:
+
+```text
+Create branch
+   ↓
+Read existing related code
+   ↓
+Implement schema/model/repository/service/controller/routes
+   ↓
+Implement React feature
+   ↓
+Run local migration
+   ↓
+Run typecheck
+   ↓
+Run tests
+   ↓
+Manual browser verification
+   ↓
+Commit
+```
+
+Do not run `npm run build` as a routine verification step. Run it only when requested or needed to verify deployment/package output.
+
+---
+
+## 40. Git Rules
+
+Recommended branch names:
+
+```text
+feature/orders
+fix/login-validation
+refactor/user-service
+```
+
+Commit meaningful units of work.
+
+Do not commit:
+
+```text
+.env
+node_modules
+dist
+.local PostgreSQL data
+temporary debug files
+secrets
+build artifacts unless intentionally required
+```
+
+Default `.gitignore` should include:
+
+```gitignore
+node_modules/
+dist/
+.env
+.dev.vars
+.wrangler/
+```
+
+If a deployment platform builds from Git, commit the source and let the deployment build `dist/`.
+
+Only commit `dist/` when a specific deployment workflow explicitly requires generated artifacts to live in Git.
+
+---
+
+## 41. Deployment Workflow
+
+Default deployment path (manual — sebelum sambung GitHub):
+
+```text
+Local development
+   ↓
+Typecheck
+   ↓
+Tests
+   ↓
+npm run db:migrate        # apply migrations to production DATABASE_URL
+   ↓
+npm run deploy             # includes build + deploy
+   ↓
+Production verification
+```
+
+Nota penting:
+- GitHub/CI belum aktif untuk projek ini. Semua deploy manual (`wrangler deploy`).
+- Selepas aplikasi stabil & terbukti berfungsi, baru sambung GitHub secara manual untuk auto deploy (lihat 41.1).
+- Jangan sambung GitHub sebelum aplikasi betul-betul tested.
+- `npm run build` is not required for ordinary changes; `npm run deploy` runs the build as part of deployment.
+
+For a React frontend deployment, the deployment script builds the source:
+
+```text
+src/frontend/
+   ↓
+deployment script
+   ↓
+dist/
+   ↓
+Cloudflare static asset serving
+```
+
+Cloudflare deployment configuration should reference the generated `dist/` output where static assets are expected.
+
+For schema changes:
+
+```text
+Schema change
+   ↓
+Generate migration
+   ↓
+Review migration
+   ↓
+Apply locally
+   ↓
+Test
+   ↓
+Commit migration
+   ↓
+Apply remote migration using controlled deployment process
+   ↓
+Deploy compatible application code
+   ↓
+Verify production
+```
+
+For risky schema changes, prefer backward-compatible staged deployment.
+
+Example:
+
+```text
+1. Add nullable/new column
+2. Deploy code supporting old + new schema
+3. Backfill data if necessary
+4. Switch application usage
+5. Remove old column in a later migration
+```
+
+Avoid destructive schema changes and application deployment occurring blindly in one step.
+
+### 41.1 Workers Builds (Git Integration) — Auto Deploy
+
+Cloudflare boleh connect Worker ke GitHub/GitLab repo untuk auto build + deploy pada setiap push.
+
+Konsep penting:
+
+| Konsep | Maksud |
+|---|---|
+| **Version** | Build Worker yang di-upload. Belum aktif ke production. |
+| **Active Deployment** | Version yang sedang melayan trafik production. |
+| `wrangler deploy` | Upload version + promote ke Active Deployment. |
+| `wrangler versions upload` | Upload version sahaja (tanpa promote). |
+
+Cara sambung (dashboard):
+1. **Workers & Pages** → **Create application** → **Import a repository**.
+2. Pilih Git account → pilih repo → **Save and Deploy**.
+3. Untuk Worker sedia ada: **Settings** → **Builds** → **Connect**.
+
+Aturan penting (caution):
+- Nama Worker di dashboard MESTI sama dengan `name` dalam `wrangler.jsonc` di root repo, atau build fail.
+- Production branch default deploy command = `npx wrangler deploy`.
+- Non-production branch (jika diaktifkan) = `npx wrangler versions upload` (code sahaja, tiada rollout).
+- Untuk disable auto-deploy tapi kekal build: deploy command = `npx wrangler versions upload`.
+
+Untuk Container Workers:
+- Production branch guna `wrangler deploy` (publish image + rollout).
+- Preview URLs tidak dijana untuk Workers dengan Durable Objects (termasuk Containers).
+
+### 41.2 Versions and Deployments Workflow
+
+Workflow selamat untuk production:
+
+```text
+1. Deploy version baru (wrangler versions upload)
+2. Test version melalui preview URL
+3. Promote ke Active Deployment (dashboard atau wrangler deploy)
+```
+
+---
+
+## 42. Production Deployment Safety
+
+Before production deployment:
+
+```powershell
+npm run typecheck
+npm test
+```
+
+The deployment command builds the production output. Do not run `npm run build` separately unless specifically needed or requested.
+
+Verify:
+
+- correct Cloudflare account;
+- correct Worker name;
+- correct Hyperdrive binding and config ID;
+- correct production PostgreSQL database and credentials;
+- required secrets exist;
+- migration has been reviewed;
+- production environment vars are correct.
+
+After deployment verify:
+
+```text
+health endpoint
+authentication
+critical API flow
+critical UI page
+database write
+database read
+```
+
+Untuk Containers, sahkan juga:
+
+```text
+npx wrangler containers list
+npx wrangler containers images list
+```
+
+---
+
+## 43. Health Endpoint
+
+Every project SHOULD provide a basic health endpoint.
+
+Example:
+
+```text
+GET /health
+```
+
+Response:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+Optionally include safe version/environment metadata.
+
+Do not expose secrets or detailed infrastructure internals.
+
+---
+
+## 44. API Versioning
+
+Do not introduce versioning unless required.
+
+Default:
+
+```text
+/api/...
+```
+
+If breaking public API compatibility becomes important:
+
+```text
+/api/v1/...
+```
+
+Avoid premature version complexity for internal applications.
+
+---
+
+## 45. Performance Rules
+
+Avoid premature optimization, but follow sane defaults.
+
+Rules:
+
+- paginate large lists;
+- avoid N+1 patterns;
+- select only necessary columns where useful;
+- index columns used frequently for lookups/filtering;
+- avoid expensive processing inside request handlers;
+- cache only where correctness allows;
+- keep Workers execution lightweight.
+
+Measure before introducing complicated caching architecture.
+
+---
+
+## 46. PostgreSQL Query Rules
+
+Repository queries should:
+
+- use parameterized Drizzle queries;
+- avoid raw SQL unless justified;
+- avoid unbounded list queries;
+- use indexes for common lookups;
+- keep transactions/atomic behavior explicit where needed.
+
+Do not let controllers construct database conditions.
+
+---
+
+## 47. Background Work
+
+Long or non-critical work SHOULD not block HTTP requests when Cloudflare-native asynchronous tools are appropriate.
+
+Possible options:
+
+```text
+Queues
+Workflows
+Cron Triggers
+Durable Objects
+```
+
+Do not add them automatically.
+
+Use them only when the feature genuinely requires asynchronous or stateful behavior.
+
+### 47.1 Pilih Tool Background yang Betul
+
+| Tool | Guna bila | API utama |
+|---|---|---|
+| **Queues** | Kerja background ringan, message-based, perlu guaranteed delivery | `env.QUEUE.send()`, handler `queue()` |
+| **Workflows** | Multi-step durable, retry automatik, boleh tahan minit/jam/minggu | `step.do()`, `step.sleep()`, `step.waitForEvent()` |
+| **Cron Triggers** | Jadual berkala tetap (contoh: cleanup, report harian) | `scheduled()` handler |
+| **Durable Objects** | Perlu state per-instance + coordination masa nyata | RPC methods, `ctx.storage.sql` |
+
+### 47.2 Workflows (Durable Multi-Step)
+
+Workflows = chain beberapa steps, auto-retry, persist state lama. Untuk:
+- data pipelines
+- user lifecycle (email automatik, trial expiry)
+- human-in-the-loop approval
+- AI applications yang memerlukan multi-step
+
+```ts
+export class ImageProcessingWorkflow extends WorkflowEntrypoint {
+  async run(event: WorkflowEvent, step: WorkflowStep) {
+    const imageData = await step.do('fetch image', async () => {
+      const object = await this.env.BUCKET.get(event.payload.imageKey);
+      return await object.arrayBuffer();
+    });
+
+    await step.waitForEvent('await approval', {
+      event: 'approved',
+      timeout: '24 hours',
+    });
+
+    await step.do('publish', async () => {
+      await this.env.BUCKET.put(`public/${event.payload.imageKey}`, imageData);
+    });
+  }
+}
+```
+
+Kelebihan:
+- Durable execution tanpa timeouts.
+- Pause untuk external events / approval (`step.waitForEvent`).
+- Automatic retries + error handling.
+- Sleep / scheduling: `step.sleep()`, `step.sleepUntil()`.
+
+### 47.3 Cron Triggers
+
+Tambahkan `scheduled()` handler:
+
+```ts
+export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(handleCleanup(env));
+  },
+};
+```
+
+Config dalam `wrangler.jsonc`:
+
+```jsonc
+{
+  "triggers": {
+    "crons": ["0 0 * * *"]
+  }
+}
+```
+
+---
+
+## 48. Durable Objects
+
+Use Durable Objects only when coordination/state semantics justify them.
+
+Good examples:
+
+```text
+WebSocket rooms
+real-time games
+distributed locking
+per-key coordination
+strongly coordinated rate limiting
+stateful sessions
+```
+
+Do not use Durable Objects for ordinary CRUD.
+
+### 48.1 Struktur Fail
+
+```text
+src/app/DurableObjects/
+  |-- RateLimiter.ts           # DO class (implements fetch / RPC methods)
+  |-- __init__.ts              # module marker
+
+src/app/Repositories/
+  |-- RateLimitRepository.ts   # wrapper mengelilingi DO calls
+```
+
+- DO class dalam `src/app/DurableObjects/` — bukan dalam routes/services/controllers.
+- Setiap DO ada **globally-unique name** + **durable storage** (strongly consistent).
+- DO tidak terima request Internet terus — mesti melalui Worker.
+- Public method pada DO class terdedah sebagai **RPC methods** — boleh dipanggil Worker lain.
+
+### 48.2 SQLite Storage dalam DO (Standard Baharu)
+
+Setiap DO boleh ada **private SQLite database** — akses hanya oleh DO itu sendiri. Storage API (`ctx.storage.sql`) telah **GA** (bukan beta).
+
+- SQLite-backed DO tersedia di **Workers Free plan** (dengan had — rujuk pricing/limits).
+- Transactional, strongly consistent, serializable storage.
+- Setiap DO instance = satu SQLite DB sendiri — tiada contention antara instances.
+- Class DO baru WAJIB guna config `exports` untuk SQLite storage.
+
+Config `wrangler.jsonc`:
+
+```jsonc
+{
+  "durable_objects": {
+    "bindings": [
+      { "name": "MY_DURABLE_OBJECT", "class_name": "MyDurableObject" }
+    ]
+  },
+  "exports": {
+    "MyDurableObject": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}
+```
+
+Contoh DO dengan SQL API:
+
+```ts
+import { DurableObject } from "cloudflare:workers";
+
+export class MyDurableObject extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+  }
+
+  async sayHello(): Promise<string> {
+    const result = this.ctx.storage.sql
+      .exec("SELECT 'Hello, World!' as greeting")
+      .one();
+    return result.greeting;
+  }
+}
+```
+
+Access dari Worker:
+
+```ts
+export default {
+  async fetch(request, env, ctx): Promise<Response> {
+    const stub = env.MY_DURABLE_OBJECT.getByName(new URL(request.url).pathname);
+    const greeting = await stub.sayHello();
+    return new Response(greeting);
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+Nota:
+- Legacy `migrations` array (`new_sqlite_classes`) = cara lama declare DO class.
+- `migrations` masih relevan untuk projek sedia ada yang perlu mengurus lifecycle class (rename, delete, transfer).
+
+### 48.3 Pilih Storage DO
+
+| Storage | Guna bila |
+|---|---|
+| `"sqlite"` | Perlu query relational dalam DO: join, aggregations, consistency kuat |
+| `"kv"` (legacy) | Simpan value ringkas sahaja, tak perlu SQL query |
+
+---
+
+## 49. R2
+
+Use R2 for object/file storage.
+
+Examples:
+
+```text
+images
+documents
+exports
+receipts
+uploads
+```
+
+Do not store large binary files inside PostgreSQL.
+
+Store metadata in PostgreSQL and object data in R2 where appropriate.
+
+### 49.1 Detail R2
+
+R2 = object storage zero-egress (tiada caj egress bandwidth).
+
+Cara akses (pilih ikut keperluan):
+
+| Method | Guna bila |
+|---|---|
+| Workers API | App Worker baca/tulis R2 |
+| S3 | Guna SDK S3-compatible dalam app sedia ada |
+| CLI | Upload/download/manage dari terminal |
+| Dashboard | Manage buckets secara visual |
+
+Config:
+
+```jsonc
+{
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "my-bucket" }
+  ]
+}
+```
+
+Workers API:
+
+```ts
+// Read
+const object = await env.BUCKET.get(key);
+if (object === null) { /* not found */ }
+const data = await object.arrayBuffer();
+
+// Write
+await env.BUCKET.put(key, data, { httpMetadata: { contentType: "image/png" } });
+
+// Delete
+await env.BUCKET.delete(key);
+```
+
+Features berguna:
+- **Location Hints** — petunjuk geografi semasa cipta bucket (akses utama).
+- **CORS** — konfigurasi akses dari browser.
+- **Public buckets** — dedah bucket terus ke Internet.
+- **Bucket scoped tokens** — kawalan akses granular.
+- **Event Notifications** — trigger Queues bila objek berubah.
+
+---
+
+## 50. KV
+
+Use KV for read-heavy, eventually consistent data.
+
+Examples:
+
+```text
+cache
+feature configuration
+public lookup data
+temporary read-mostly values
+```
+
+Do not use KV when strong transactional consistency is required.
+
+### 50.1 Detail KV
+
+KV = key-value global low-latency, edge-cached reads.
+
+Cipta namespace:
+
+```powershell
+npx wrangler kv namespace create BINDING_NAME
+```
+
+Config:
+
+```jsonc
+{
+  "kv_namespaces": [
+    { "binding": "BINDING_NAME", "id": "<namespace-id>" }
+  ]
+}
+```
+
+Operasi:
+
+```ts
+await env.KV.put("key", "value");
+const value = await env.KV.get("key");
+const allKeys = await env.KV.list();
+await env.KV.delete("key");
+```
+
+Wrangler CLI:
+
+```powershell
+npx wrangler kv key put --binding=BINDING_NAME "key" "value"
+npx wrangler kv key get --binding=BINDING_NAME "key" --text
+```
+
+Nota development:
+- `wrangler dev` guna **local KV** secara default (production data tidak terganggu).
+- Untuk connect ke remote: set `"remote": true` dalam binding config.
+- Baca key yang belum ditulis lokal = `null`.
+
+---
+
+## 51. Queues
+
+Use Queues for asynchronous work such as:
+
+```text
+email sending
+webhook delivery
+report processing
+background notifications
+slow integrations
+```
+
+HTTP requests should return without waiting for non-critical background work when appropriate.
+
+### 51.1 Detail Queues
+
+Queues = messaging guaranteed delivery, tiada caj egress.
+
+Cipta queue:
+
+```powershell
+npx wrangler queues create MY-QUEUE-NAME
+```
+
+Nama: 1-63 aksara, hanya huruf/nombor/dash, mula & tamat dengan huruf/nombor. Nama tidak boleh ditukar selepas cipta.
+
+Config producer:
+
+```jsonc
+{
+  "queues": {
+    "producers": [
+      { "queue": "MY-QUEUE-NAME", "binding": "MY_QUEUE" }
+    ]
+  }
+}
+```
+
+Producer (send):
+
+```ts
+await env.MY_QUEUE.send({ url: request.url, method: request.method });
+await env.MY_QUEUE.sendBatch([msg1, msg2]);
+```
+
+Consumer (terima) — tambah `queue` handler dalam Worker:
+
+```ts
+export default {
+  async fetch(request, env, ctx): Promise<Response> {
+    await env.MY_QUEUE.send({ data: "x" });
+    return new Response("Success!");
+  },
+  async queue(batch, env, ctx): Promise<void> {
+    for (const message of batch.messages) {
+      console.log("consumed:", JSON.stringify(message.body));
+    }
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+Config consumer:
+
+```jsonc
+{
+  "queues": {
+    "consumers": [
+      { "queue": "MY-QUEUE-NAME", "max_batch_size": 10, "max_batch_timeout": 5 }
+    ]
+  }
+}
+```
+
+- `max_batch_size` (default 10) — call consumer bila batch penuh.
+- `max_batch_timeout` (default 5s) — call consumer walaupun tak sampai batch size.
+- Satu queue = satu consumer Worker sahaja.
+- Message expire default 4 hari.
+- **Dead Letter Queues** — redirect messages bila delivery gagal.
+- **Pull consumers** — consume dari HTTP di luar Workers.
+
+---
+
+## 52. Cloudflare AI & Advanced Compute (Detail)
+
+Produk tambahan Cloudflare yang boleh diintegrasikan dengan architecture ini bila keperluan wujud. Jangan tambah automatik — tambah hanya bila feature benar-benar memerlukannya.
+
+### 52.1 Workers AI — Serverless Inference
+
+Run LLM dan ML models pada serverless GPUs. Tersedia Free & Paid plans.
+
+- 50+ open-source models: text generation, image classification, object detection.
+- Pay-for-what-you-use.
+- Boleh dipanggil dari Workers, Pages, atau API Cloudflare.
+
+Config:
+
+```jsonc
+{ "ai": { "binding": "AI" } }
+```
+
+Senarai model:
+
+```powershell
+npx wrangler ai models
+```
+
+Contoh (LLM):
+
+```ts
+export interface Env { AI: Ai; }
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const response = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+      prompt: "What is the origin of the phrase Hello, World",
+    });
+    return new Response(JSON.stringify(response));
+  },
+} satisfies ExportedHandler<Env>;
+```
+
+Nota: Workers AI local development masih incur usage charges (run models guna akaun Cloudflare).
+
+### 52.2 AI Gateway
+
+Proksi/gerbang untuk kawal AI applications:
+- caching
+- rate limiting
+- request retries
+- model fallback
+- observability
+
+Sesuai bila app guna banyak AI calls dan perlu kawal kos + kebolehpercayaan.
+
+### 52.3 Vectorize — Vector Database
+
+Vector database global untuk AI semantic search.
+
+Guna bila:
+- semantic search
+- recommendations
+- anomaly detection
+- RAG (context + memory untuk LLM)
+
+Integrasi dengan Workers AI (embeddings) + R2/KV/PostgreSQL (source data). Vectors boleh rujuk images di R2, dokumen di KV, profil di PostgreSQL.
+
+### 52.4 Agents SDK — AI Agents
+
+Build stateful AI agents: durable identity, SQL storage, real-time WebSockets, scheduled tasks, recoverable execution. Scale hingga puluhan juta instances.
+
+Starter:
+
+```powershell
+npx create-cloudflare@latest --template cloudflare/agents-starter
+cd agents-starter && npm install
+npm run dev
+```
+
+Komponen:
+1. **Communication channels** — chat, voice, email, Slack, webhooks.
+2. **Agent harness** — model call, tool selection, response flow.
+3. **Agents SDK runtime** — Agent class, state, sessions, routing, WebSockets, scheduling.
+4. **Tools** — Browser automation, Sandbox code execution, AI Search, MCP, Payments.
+
+### 52.5 Browser Run — Headless Browser
+
+Headless Chrome di global network untuk automation, scraping, testing, content generation.
+
+- **Quick Actions**: stateless tasks (screenshot, PDF, scrape, Markdown, JSON, crawl) — no code deployment.
+- **Browser Sessions**: full control via Puppeteer, Playwright, CDP, Stagehand.
+
+Guna bila:
+- screenshot / PDF generation
+- web scraping
+- web testing / automation
+- AI-powered data extraction
+
+### 52.6 Hyperdrive — Akselerasi DB Luaran
+
+Ubah regional database (Postgres/MySQL) menjadi globally distributed.
+
+- Sokong Postgres + MySQL (AWS, GCP, Azure, Neon, PlanetScale, CockroachDB, Timescale).
+- Tanpa menulis kod baru — guna driver/ORM sedia ada.
+- Query caching default-on.
+
+Config:
+
+```jsonc
+{
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "<local-conn-string>"
+    }
+  ]
+}
+```
+
+Contoh (Postgres):
+
+```ts
+import { Client } from "pg";
+
+export default {
+  async fetch(request, env, ctx): Promise<Response> {
+    const client = new Client({ connectionString: env.HYPERDRIVE.connectionString });
+    await client.connect();
+    const result = await client.query("SELECT * FROM pg_tables");
+    return Response.json(result.rows);
+  },
+} satisfies ExportedHandler<{ HYPERDRIVE: Hyperdrive }>;
+```
+
+**Suggestion penggunaan**: PostgreSQL melalui Hyperdrive ialah default untuk data aplikasi. Guna Hyperdrive untuk PostgreSQL luaran sedia ada atau database relasional baharu.
+
+### 52.7 Containers — Serverless Containers (Paid plan)
+
+Run kod apa-apa bahasa/runtime sebagai container image. Available on Workers Paid plan.
+
+Guna bila:
+- workload resource-intensive (CPU parallel, memory besar)
+- perlu full filesystem / runtime spesifik / Linux environment
+- apps sedia ada yang diedarkan sebagai container image
+
+```jsonc
+{
+  "containers": [
+    {
+      "class_name": "MyContainer",
+      "image": "./Dockerfile",
+      "max_instances": 5
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "class_name": "MyContainer", "name": "MY_CONTAINER" }
+    ]
+  }
+}
+```
+
+Nota:
+- `wrangler deploy` publish image + rollout.
+- `wrangler versions upload` = upload code sahaja (non-production).
+- Docker diperlukan hanya bila `image` = Dockerfile path.
+- Preview URLs TIDAK dijana untuk Workers dengan Durable Objects.
+
+### 52.8 Pilih Produk Cloudflare — Jadual Suggestion
+
+| Keperluan | Produk |
+|---|---|
+| Relational data app | PostgreSQL via Hyperdrive |
+| DB luaran sedia ada | Hyperdrive |
+| Cache/read-heavy values | KV |
+| File/objek besar | R2 |
+| State bersama + real-time | Durable Objects (SQLite coordination) |
+| Kerja background | Queues |
+| Multi-step durable | Workflows |
+| Jadual berkala | Cron Triggers |
+| AI inference | Workers AI |
+| Semantic search | Vectorize |
+| AI agent stateful | Agents SDK |
+| Headless browser | Browser Run |
+| Video streaming | Stream |
+| Imej optimize | Images |
+| Live video/voice | Realtime |
+
+---
+
+## 53. API Idempotency
+
+For operations vulnerable to duplicate submissions, consider idempotency.
+
+Examples:
+
+```text
+payments
+checkout
+external webhook processing
+bulk imports
+order submission
+```
+
+Do not add complexity to ordinary CRUD unless needed.
+
+---
+
+## 54. Auditability
+
+Important business actions SHOULD capture audit-relevant metadata where necessary.
+
+Potential fields:
+
+```text
+created_at
+updated_at
+created_by
+updated_by
+deleted_at
+```
+
+Sensitive business systems may require dedicated audit logs.
+
+Do not add audit logging to every table blindly.
+
+---
+
+## 55. Date and Time Rules
+
+Store timestamps in a consistent machine-safe format.
+
+Prefer UTC for backend persistence.
+
+Frontend converts to user-local display time.
+
+Do not mix local timezone assumptions inside database logic.
+
+---
+
+## 56. IDs
+
+Choose one ID strategy per project/resource and keep it consistent.
+
+Possible options:
+
+```text
+UUID
+ULID
+integer autoincrement
+```
+
+Do not expose predictable sequential IDs when the domain has a security/privacy reason not to.
+
+Authorization must never rely on IDs being hard to guess.
+
+---
+
+## 57. Validation vs Business Rules
+
+Validation answers:
+
+```text
+"Is the input structurally valid?"
+```
+
+Service business rules answer:
+
+```text
+"Is this operation allowed?"
+```
+
+Example:
+
+```text
+Zod:
+quantity must be a positive integer.
+
+Service:
+quantity cannot exceed available stock.
+```
+
+Do not push database-backed business rules into Zod schemas.
+
+---
+
+## 58. Repository vs Service Rule
+
+Repository:
+
+```text
+How is data stored/retrieved?
+```
+
+Service:
+
+```text
+What should the application do?
+```
+
+Example:
+
+```text
+UserRepository.findByEmail(email)
+
+AuthService.login(email, password)
+```
+
+Do not turn repositories into business-rule classes.
+
+---
+
+## 59. Controller Size Rule
+
+If a controller action becomes complex, move logic into the service.
+
+A controller should usually read like:
+
+```text
+validate
+resolve service
+call method
+return response
+```
+
+Not:
+
+```text
+validate
+query database
+branch business rules
+calculate totals
+send notification
+format multiple resources
+update another table
+return response
+```
+
+---
+
+## 60. React State Rules
+
+Prefer local component state for local UI state.
+
+Use feature hooks for reusable async/data logic.
+
+Do not introduce a global state library unless the project genuinely requires it.
+
+Do not add Redux/Zustand/etc. by default.
+
+---
+
+## 61. React Routing
+
+Keep page routing in:
+
+```text
+src/frontend/src/routes/
+```
+
+Page components belong in:
+
+```text
+src/frontend/src/pages/
+```
+
+Feature components should not own global route configuration.
+
+---
+
+## 62. Forms
+
+Forms SHOULD:
+
+- validate obvious client-side requirements;
+- still rely on backend validation as source of truth;
+- map backend `422` errors to fields;
+- prevent duplicate submission;
+- show submission state.
+
+Frontend validation never replaces backend validation.
+
+---
+
+## 63. Accessibility
+
+UI components SHOULD:
+
+- use semantic HTML;
+- have labels for form controls;
+- support keyboard navigation;
+- preserve visible focus states;
+- provide meaningful button labels;
+- avoid color-only status indicators.
+
+---
+
+## 64. Dependency Policy
+
+Before adding a dependency, check whether the project can solve the requirement cleanly without it.
+
+AI agents MUST NOT add dependencies merely for convenience.
+
+Before installing a dependency, verify:
+
+1. It solves a real requirement.
+2. Existing dependencies do not already solve it.
+3. It is compatible with Cloudflare Workers where backend-facing.
+4. It does not substantially increase complexity without benefit.
+
+---
+
+## 65. No Architecture Bypass Rule
+
+These are prohibited:
+
+```text
+Route → Drizzle
+Route → PostgreSQL
+Controller → Drizzle
+Controller → PostgreSQL
+React → PostgreSQL
+React → Cloudflare binding
+```
+
+Persistent backend code MUST use:
+
+```text
+Route
+→ Request
+→ Controller
+→ Service
+→ Repository
+→ Drizzle
+→ Hyperdrive
+→ PostgreSQL
+```
+
+---
+
+## 66. AI Agent Operating Rules
+
+Every AI coding agent working on this project MUST follow these rules.
+
+### Before editing code
+
+1. Read `AGENTS.md` and architecture SOPs.
+2. Inspect the relevant existing files.
+3. Identify the existing architecture/pattern.
+4. Reuse existing helpers and conventions.
+5. Check related tests.
+6. Understand the requested scope before modifying files.
+7. For any Hono API you are unsure about, check the official Hono 5 docs (<https://hono.dev/docs/>, index at <https://hono.dev/llms.txt>) and the "Hono 5 Standard" block — do not guess APIs or reuse v4 habits.
+
+### While implementing
+
+1. Follow existing architecture exactly.
+2. Do not bypass service/repository layers.
+3. Do not introduce a new framework.
+4. Do not add dependencies unless required.
+5. Do not change unrelated files.
+6. Do not rename unrelated code.
+7. Do not perform broad refactors unless explicitly requested.
+8. Keep controllers thin.
+9. Keep React pages composed from smaller components.
+10. Preserve public API contracts unless the task requires change.
+11. Preserve backward compatibility where reasonable.
+12. Add/update tests for changed behavior.
+13. Follow the "Hono 5 Standard" block: no removed v4 APIs, no `hono/<runtime>` adapter imports, typed/validated request bodies only, no optional parameter after a wildcard.
+
+### Before finishing
+
+Run the relevant checks:
+
+```powershell
+npm run typecheck
+npm test
+```
+
+Do not run `npm run build` for routine changes. Run it only when requested or when verifying deployment/package output.
+
+Then report:
+
+```text
+Files changed
+What changed
+Tests added/updated
+Commands run
+Known limitations
+```
+
+---
+
+## 67. AI Agent Prohibited Behaviors
+
+AI agents MUST NOT:
+
+- invent project requirements;
+- silently redesign architecture;
+- add dependencies without reason;
+- disable failing tests;
+- delete tests just to make CI pass;
+- use `any` to bypass TypeScript;
+- use `@ts-ignore` without documented reason;
+- expose secrets;
+- hardcode production credentials;
+- query PostgreSQL from controllers;
+- put backend logic inside React;
+- manually edit already-deployed migrations;
+- create unnecessary abstractions;
+- refactor unrelated code;
+- change API response contracts without requirement;
+- replace working code merely because another style is preferred;
+- probe live/deployed endpoints, remote databases, or production environments;
+- elevate missing best practices, style deviations, or guessed infrastructure into security vulnerabilities;
+- fabricate weaponized exploits or test denial-of-service against live systems;
+- modify application source code during security audit workflows without explicit review;
+- use vibe-coded UI clichés and prohibited patterns defined in Section 24;
+- use Hono APIs removed in v5 (`app.fire()`, `app.mount()`, `c.req.routePath`, `c.req.matchedRoutes`, `getColorEnabledAsync()`, `checkOptionalParameter()`, `getQueryStrings()`, `UnOfficalStatusCode`, SSG hook options / `SSG_DISABLED_RESPONSE`, serve-static `pathResolve`, or the old bearer-auth `*Message` options);
+- import runtime adapters from `hono/<runtime>` (use the `@hono/<runtime>` packages) or use `hono/cloudflare-pages`;
+- treat `c.req.json()` as `any`, pass non-serializable values to `c.json()`, register an optional parameter after a wildcard, or use deprecated `createMiddleware` / `factory.createHandlers` in new code;
+- install `@hono/cli` or run `hono agent-init` without an explicit user request.
+
+---
+
+## 68. AI Agent Feature Checklist
+
+For every new persistent backend feature, confirm:
+
+```text
+[ ] Schema updated
+[ ] Migration generated
+[ ] Migration reviewed
+[ ] Model/resource type created
+[ ] Repository created/updated
+[ ] Service created/updated
+[ ] Request validation created
+[ ] Controller created/updated
+[ ] Route created/updated
+[ ] ServiceProvider updated
+[ ] Authorization checked
+[ ] Hono 5 rules followed (no removed v4 APIs or `hono/<runtime>` imports; typed/validated bodies; wildcard routing rules; `Error`-only throws)
+[ ] Unit tests added
+[ ] Integration tests added
+[ ] Typecheck passes
+[ ] Tests pass
+[ ] Build passes when requested or required for deployment/package output
+```
+
+For React UI:
+
+```text
+[ ] Page/feature location follows structure
+[ ] API calls use service layer
+[ ] Loading state exists
+[ ] Empty state exists where relevant
+[ ] Error state exists
+[ ] Form validation handled
+[ ] Backend 422 handled
+[ ] Responsive layout checked
+[ ] Accessibility basics checked
+[ ] No secret exposed to frontend
+[ ] App assets stored in `src/frontend/src/assets/`
+[ ] `public/` used only for direct/static URL files
+[ ] `dist/` not edited manually
+[ ] Deployment build generates `dist/` successfully when preparing a deployment
+```
+
+---
+
+## 69. Pull Request / Review Checklist
+
+Before merging:
+
+```text
+[ ] Scope matches requirement
+[ ] No unrelated code changed
+[ ] Architecture respected
+[ ] No direct PostgreSQL access outside repositories
+[ ] Input validated
+[ ] Authorization enforced server-side
+[ ] Safe resource returned
+[ ] Error responses follow contract
+[ ] Migration reviewed
+[ ] Tests added or updated
+[ ] Typecheck passes
+[ ] Tests pass
+[ ] Build verified when requested or required for deployment/package output
+[ ] No secrets committed
+```
+
+---
+
+## 70. Production Readiness Checklist
+
+Before first production release:
+
+```text
+[ ] Worker name correct
+[ ] Hyperdrive binding and PostgreSQL credentials correct
+[ ] Remote Hyperdrive config ID correct
+[ ] Required secrets configured
+[ ] Environment variables correct
+[ ] Production migrations applied
+[ ] Health endpoint works
+[ ] Authentication works
+[ ] Authorization tested
+[ ] Rate limiting applied where required
+[ ] CORS configured intentionally
+[ ] Error handling hides stack traces
+[ ] Logging contains request IDs
+[ ] Critical frontend pages tested
+[ ] Mobile layout checked
+[ ] Typecheck passes
+[ ] Tests pass
+[ ] Build passes
+[ ] Security audit & vulnerability review passed (Section 73)
+[ ] Git working tree clean
+```
+
+---
+
+## 71. Recommended `package.json` Scripts
+
+The exact commands may vary by project, but projects SHOULD expose predictable commands similar to:
+
+```json
+{
+  "scripts": {
+    "dev": "...",
+    "dev:backend": "...",
+    "dev:frontend": "...",
+    "build": "...",
+    "preview": "...",
+    "typecheck": "...",
+    "test": "...",
+    "test:workers": "...",
+    "typegen": "...",
+    "db:generate": "...",
+    "db:migrate": "...",
+    "db:push": "...",
+    "db:studio": "...",
+    "db:seed": "..."
+  }
+}
+```
+
+Agents should use project scripts instead of inventing equivalent ad hoc commands.
+
+---
+
+## 72. Definition of Done
+
+A feature is NOT done simply because the code compiles.
+
+A feature is done when:
+
+1. Requirement is implemented.
+2. Architecture rules are respected.
+3. Input is validated.
+4. Business rules are enforced.
+5. Authorization is correct.
+6. API response contract is correct.
+7. React states are handled.
+8. Tests cover important behavior.
+9. Typecheck passes.
+10. Tests pass.
+11. Build passes when requested or required for deployment/package output.
+12. No secrets are exposed.
+13. No unrelated regressions were introduced.
+14. Production deployment implications are understood.
+15. Security boundaries, input invariants, and authorization verified (Section 73).
+
+---
+
+## 73. Security Audit & Vulnerability Review SOP
+
+Setiap semakan keselamatan, penilaian kerentanan (*vulnerability review*), ujian penembusan (*pen-test*), atau audit kod sumber MESTI mematuhi SOP ini secara ketat. Standard ini berteraskan pendekatan defensif, berasaskan kod sumber (*source-first*), dan bersandarkan bukti empirikal tempatan yang terhad (*bounded local evidence*). Tiada penemuan boleh dianggap sah tanpa bukti konkrit pelanggaran sempadan amanah (*trust boundary*) yang nyata.
+
+### 73.1 Core Principles (Prinsip Teras Keselamatan)
+
+1. **Require a Boundary and Result (Wajib Ada Sempadan Amanah & Hasil Nyata)**:
+   - Setiap calon kerentanan (*candidate*) MESTI mengenal pasti:
+     - **Lower-trust principal**: Pelaku/pengguna berkuasa rendah atau tanpa pengesahan.
+     - **Accepted input/action**: Input atau tindakan yang diterima oleh sistem.
+     - **Intended control**: Kawalan keselamatan asal (cth: auth middleware, Zod schema, tenant check).
+     - **Crossed boundary**: Sempadan amanah (*trust boundary*) yang berjaya ditembusi.
+     - **Affected principal/resource**: Pengguna, data penyewa (*tenant data*), atau sumber yang terjejas.
+     - **Concrete observed result**: Hasil pemerhatian konkrit yang boleh dibuktikan secara empirikal.
+   - **JANGAN** anggap pelanggaran senarai semak (*checklist deviation*), ketiadaan amalan terbaik (*missing best practice*), andaian tingkah laku infrastruktur, generic parser crash, atau *self-impact* (tindakan yang hanya menjejaskan akaun/sesi pelaku sendiri) sebagai kerentanan keselamatan.
+
+2. **Bounded Local Evidence (Bukti Tempatan yang Terhad)**:
+   - Analisis statik digunakan untuk mengesan laluan kod sumber (*source path*).
+   - Ujian tingkah laku dijalankan HANYA dalam persekitaran tempatan berpasir (*sandboxed local tests*): unit test Vitest, minimal function harness, mock fixture, atau dummy-tenant integration test.
+   - Hentikan ujian pada kesan minimum yang membuktikan kecacatan (cth: nilai pulangan tidak sah, akses rekod dummy tanpa izin, perbezaan polisi).
+   - **DILARANG** menghasilkan skrip eksploitasi berterusan (*persistence*), aktiviti selepas pecah masuk (*post-exploitation*), atau teknik penyembunyian (*concealment*).
+
+3. **Respect Source Visibility (Hormati Had Penglihatan Kod Sumber)**:
+   - Kawalan penggunaan, proksi Cloudflare, tetapan WAF dashboard, browser headers, polisi identiti broker, dan topologi rangkaian adalah kawalan sebenar.
+   - Jika konfigurasi tersebut tiada dalam repositori kod, JANGAN buat andaian bahawa ia wujud atau tidak wujud.
+   - Laporkan jurang tersebut sebagai `needs_validation` berserta fakta tepat yang hilang dan pelan pengesahan pemilik (*owner-observed plan*).
+
+4. **Separate Priority from Certainty (Asingkan Keterukan daripada Kepastian)**:
+   - Tahap keterukan (*severity*) HANYA diberikan kepada rekod yang berstatus `confirmed` (terbukti sepenuhnya).
+   - Status `needs_validation` bermaksud hipotesis sempadan yang berasaskan sumber terhalang oleh ketiadaan bukti persekitaran — ia **TIDAK BOLEH** diberikan sebarang skor severity.
+
+5. **Recommend the Smallest Effective Source Fix (Cadangkan Pembaikan Sumber Terkecil)**:
+   - Kenal pasti *invariant* yang wajib dikuatkuasakan dalam kod.
+   - Cadangkan perubahan kod sumber paling minimum di titik keputusan paling dipercayai (*last trusted decision point*).
+   - Sertakan cadangan ujian regresi (*regression test*).
+   - Audit keselamatan hanya mendokumentasikan pembaikan; ia **TIDAK MENGUBAH** kod sumber sasaran secara terus tanpa arahan eksplisit.
+
+---
+
+### 73.2 Severity Calibration Anchors (Skala Keterukan)
+
+Keterukan dikalibrasi berdasarkan kesan sebenar yang dibuktikan, bukan sangkaan senario terburuk:
+
+| Level | Kriteria & Takrifan | Contoh Dalam Stack Hono + PostgreSQL |
+|-------|---------------------|------------------------------|
+| **Critical** | Pelaku tanpa pengesahan (*unauthenticated*) mendapat pelaksanaan kod sewenang-wenang (RCE), akses penuh storan data PostgreSQL/KV/R2, atau pengambilalihan akaun sebarangan (*arbitrary account takeover*). | Auth bypass menyeluruh yang membolehkan sebarang data PostgreSQL diakses/ditulis tanpa token, atau RCE dalam Worker runtime. |
+| **High** | Pelaku memintas kawalan keselamatan eksplisit secara menyeluruh dengan akibat nyata (*direct business impact*). | IDOR/BOLA yang membenarkan pengguna membaca/mengubah rekod penyewa lain (*cross-tenant read/write*), stored XSS yang menyerang pengguna lain, atau remote stop/DoS bagi Worker/PostgreSQL tanpa token. |
+| **Medium** | Pelanggaran sempadan amanah sebenar tetapi mempunyai *blast radius* terhad, memerlukan prasyarat yang sukar, atau terhad kepada sumber yang tidak kritikal. | Weak authorization pada sub-rekod berisiko rendah, kebocoran data terhad tanpa eskalasi kuasa (*privilege escalation*), atau manipulasi state tempatan. |
+| **Low** | Pendedahan maklumat dalaman bukan rahsia (*non-secret internals*), atau impak minimum yang memerlukan usaha berterusan tidak praktikal. | Stack trace pendedahan nama library dalaman (bukan credential), pendedahan versi perisian tanpa eksploitasi langsung. |
+| **Informational** | Pemerhatian sah atau cadangan pertahanan berlapis (*defense-in-depth*) tanpa pelanggaran sempadan amanah yang boleh dicapai. | Cadangan menambah header keselamatan tambahan atau penambahbaikan penulisan skema Zod. |
+
+> **Diskriminator High vs Medium**: Adakah hasil yang dibuktikan memintas kawalan keselamatan eksplisit secara menyeluruh untuk tindakan berimpak nyata, atau hanya sekadar melemahkannya? Jika kerosakan konkrit tidak dapat ditunjukkan, tahap keterukan adalah lebih rendah daripada sangkaan awal.
+
+---
+
+### 73.3 Universal Execution Safety & Ethical Boundaries (Had Keselamatan Pelaksanaan)
+
+Peraturan keselamatan sejagat yang WAJIB dipatuhi dalam setiap penilaian keselamatan:
+
+1. **Pemeriksaan Sumber Adalah Baca-Sahaja (*Read-Only*)**:
+   - Analisis kod tidak mengubah suai fail projek.
+2. **Persekitaran Sandbox Tempatan**:
+   - Jalankan proses ujian hanya secara tempatan menggunakan loopback terasing (contohnya `127.0.0.1` / Vitest mock).
+   - Persekitaran kosong (*empty environment*) dengan allowlist pembolehubah yang selamat. JANGAN sekali-kali mendedahkan token host, API key sebenar, atau credentials sistem kepada proses sasaran.
+3. **Data & Identiti Dummy Sahaja**:
+   - Gunakan pengguna olok-olok (*dummy principals*), mock token JWT, dan fixture palsu.
+4. **LARANGAN KERAS Ujian Luaran & Pengeluaran**:
+   - **DILARANG SAMA SEKALI** menghantar probe, fuzzing, atau payload penembusan terhadap endpoint Cloudflare Worker yang sudah dideploy.
+   - **DILARANG** menyentuh pangkalan data PostgreSQL production, namespace KV production, atau bucket R2 sebenar.
+   - **DILARANG** menguji akaun pengguna sebenar atau infrastruktur kongsi Cloudflare.
+   - **DILARANG** menguji ketersediaan (*availability/DoS testing*) terhadap sebarang proses hidup.
+   - **DILARANG** membelanjakan kuota API berbayar (cth: Workers AI remote calls berbayar) tanpa kebenaran bertulis.
+   - Berhenti sebaik sahaja kesan minimum yang membuktikan kecacatan dapat ditunjukkan.
+
+---
+
+### 73.4 Audit Operating Modes (Mod Operasi)
+
+Terdapat dua mod operasi audit keselamatan:
+
+1. **Guidance Mode (Mod Panduan - Default)**:
+   - Digunakan untuk soalan keselamatan harian, semakan kod PR, pemodelan ancaman (*threat modeling*) pada fitur baharu, semakan middleware/skema Zod, atau siasatan isu tertentu.
+   - Hanya gunakan bahagian relevan; **JANGAN** jalankan 6 fasa penuh secara automatik atau mencipta fail laporan besar melainkan diminta secara jelas.
+
+2. **Full Audit Mode (Mod Audit Penuh)**:
+   - Digunakan HANYA apabila pengguna secara eksplisit meminta audit menyeluruh (*full codebase audit*), pen-test, semakan hujung-ke-hujung (*end-to-end security review*), atau penghasilan artifak laporan audit rasmi.
+   - Menjalankan 6 fasa audit penuh secara sistematik.
+
+---
+
+### 73.5 The 6-Phase Full Audit Workflow
+
+Sekiranya audit penuh dijalankan, laksanakan 6 fasa ini mengikut urutan:
+
+```text
+Phase 1: Reconnaissance
+   ↓
+Phase 2: Coverage-Led Hunting Waves
+   ↓
+Phase 3: Candidate Validation
+   ↓
+Phase 4: Structured Output (findings.json)
+   ↓
+Phase 5: Independent Record Verification
+   ↓
+Phase 6: Target-Neutral Report (REPORT.md)
+```
+
+1. **Phase 1: Reconnaissance (Peninjauan)**:
+   - Petakan *attack surface*, sempadan amanah (*trust boundaries*), dan semua titik masuk (Routes, Middleware, Public Assets).
+   - Kenal pasti Cloudflare bindings yang aktif (`DB`, `KV`, `BUCKET`, `AI`, `MY_QUEUE`, `MY_DURABLE_OBJECT`).
+   - Sediakan *deterministic coverage ledger* bagi memastikan semua modul disemak secara sistematik.
+
+2. **Phase 2: Coverage-Led Hunting Waves (Penyelidikan Serangan Berfokus)**:
+   - Selidiki kelas serangan kritikal khusus bagi stack Hono + Cloudflare:
+     - **Authentication & Token Flaws**: Pengesahan tandatangan JWT, pengendalian secret `JWT_SECRET`, tamat tempoh token (*expiration*), pembatalan token (*revocation*).
+     - **Authorization & Access Control**: IDOR/BOLA pada controllers & services, missing tenant isolation pada PostgreSQL queries, manipulasi parameter ID.
+     - **Injection & Query Safety**: Penggunaan query berparameter PostgreSQL (`$1`, `$2`, ...) atau Drizzle; pastikan tiada konkatenasi string SQL mentah atau interpolasi nilai pengguna.
+     - **Request Validation Gaps**: Endpoint tanpa Zod validator, type bypass, atau parameter tampering.
+     - **Data Exposure & Leakage**: Kebocoran password hash, secret keys, atau internal errors dalam controller response.
+     - **State & Storage Desynchronization**: Race conditions pada Durable Objects atau KV stale reads.
+     - **CORS & Header Misconfigurations**: Wildcard CORS pada endpoint sensitif, ketiadaan CSP headers.
+
+3. **Phase 3: Candidate Validation (Pengesahan Calon Dapatan)**:
+   - Setiap dapatan awal MESTI disahkan secara bebas dengan mengesan laluan kod sumber sebenar dan ujian tempatan terkawal.
+   - Asingkan fakta yang terbukti daripada andaian. Jika bergantung pada tingkah laku persekitaran yang tidak jelas, tanda sebagai `needs_validation`.
+
+4. **Phase 4: Structured Output (Penyusunan Output Berstruktur)**:
+   - Catatkan semua rekod akhir ke dalam format berstruktur:
+     - `confirmed` — terbukti dengan bukti kod sumber / ujian tempatan berpasir.
+     - `needs_validation` — hipotesis berasas tetapi terhalang oleh ketiadaan bukti persekitaran repo.
+     - `rejected` — hipotesis yang dibuktikan tidak sah atau terlindung oleh kawalan lain.
+
+5. **Phase 5: Independent Record Verification (Semakan Semula Bebas)**:
+   - Semak semula setiap rekod terhadap versi kod terkini untuk mengelakkan *false positives* atau maklumat lapuk sebelum laporan akhir dijana.
+
+6. **Phase 6: Target-Neutral Report (Laporan Remediate)**:
+   - Janakan laporan defensif (`REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md`).
+   - Laporan MESTI berorientasikan pembetulan (remediation) untuk pemilik kod dengan cadangan pembaikan kod sumber terkecil.
+   - **JANGAN** sertakan arahan atau skrip *weaponized exploit* yang memudahkan serangan berniat jahat.
+
+---
+
+### 73.6 Security Anti-Patterns (Apa Yang DILARANG)
+
+1. **Checklist Fallacy**: Mempersembahkan perbezaan checklist am sebagai kerentanan keselamatan tanpa membuktikan wujudnya pelanggaran sempadan amanah sebenar.
+2. **Hypothetical Defense-in-Depth**: Menuntut pembetulan kecemasan untuk isu "defense-in-depth" yang tiada laluan eksploitasi boleh dicapai (*no reachable path*).
+3. **Live/Remote Probing**: Melakukan penembusan atau serangan aktif ke atas production Worker atau endpoint awam.
+4. **Environment Guessing**: Meneka tingkah laku Cloudflare edge, proxy WAF, atau browser header yang tidak ditakrifkan dalam kod sumber.
+5. **Self-Impact False Positives**: Melaporkan tindakan pengguna yang hanya menjejaskan data/sesi sendiri sebagai kerentanan sistem.
+6. **Exaggerated Severity**: Melaporkan error log atau crash biasa sebagai "Remote Code Execution" atau "Critical DoS".
+7. **Severity on Unvalidated**: Memberikan skor keterukan (cth: High/Critical) kepada rekod yang masih bertaraf `needs_validation`.
+8. **Prose-Only Handwaving**: Mengeluarkan dapatan umum tanpa rujukan fail, baris kod, dan bukti aliran data yang tepat.
+9. **Source Mutation During Audit**: Mengubah atau menampal kod aplikasi secara senyap semasa fasa audit sedang berlangsung tanpa semakan berasingan.
+10. **Exploit Weaponization**: Menyediakan skrip eksploitasi bersedia-guna berbanding fokus kepada tampalan pembaikan (*patch/fix*).
+
+---
+
+## 74. Final Architecture Summary
+
+Backend:
+
+```text
+Hono Route
+   ↓
+Zod Request
+   ↓
+Controller
+   ↓
+Service
+   ↓
+Repository
+   ↓
+Drizzle
+   ↓
+Cloudflare Hyperdrive (HYPERDRIVE)
+   ↓
+PostgreSQL
+```
+
+Frontend:
+
+```text
+React source + src/assets
+   ↓
+Vite build
+   ↓
+dist/
+   ↓
+Cloudflare static assets
+
+React Page
+   ↓
+Feature Component / Hook
+   ↓
+Frontend API Service
+   ↓
+Hono API
+```
+
+Infrastructure:
+
+```text
+Cloudflare Workers
+├── Hyperdrive          # PostgreSQL connection pooling at the edge
+├── PostgreSQL          # authoritative relational data
+├── Durable Objects     # stateful coordination + SQLite storage (only when required)
+├── KV                  # read-heavy cache (only when required)
+├── R2                  # files/objects
+├── Queues              # async work
+├── Workflows           # durable multi-step (only when required)
+├── Cron Triggers       # scheduled jobs (only when required)
+├── Workers AI          # AI inference (only when required)
+├── Vectorize           # semantic search (only when required)
+└── Workers Builds      # CI/CD Git integration
+```
+
+Development:
+
+```text
+Read existing code
+   ↓
+Implement
+   ↓
+Typecheck
+   ↓
+Tests
+   ↓
+Build
+   ↓
+npx wrangler deploy (manual)
+   ↓
+Production verification
+   ↓
+[Selepas stabil] sambung GitHub untuk auto deploy
+```
+
+This architecture is the default. Deviations require a clear technical reason.
