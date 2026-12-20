@@ -242,7 +242,7 @@ describe('OrderService.createPublicOrder', () => {
     // RM28 x 2 = RM56 subtotal, plus RM8 courier fee.
     expect(created.order.subtotalSen).toBe(5600)
     expect(created.order.deliveryFeeSen).toBe(800)
-    expect(created.order.totalSen).toBe(7400)
+    expect(created.order.totalSen).toBe(6400)
     expect(created.trackingToken.length).toBeGreaterThan(10)
     expect(await hashTrackingToken(created.trackingToken)).toBe(storedHash)
 
@@ -346,9 +346,13 @@ describe('OrderService.createPublicOrder', () => {
 
   it('rejects pickup orders without a pickup date', async () => {
     const service = new OrderService(orderRepo(), shopRepo(), productRepo())
-    await expect(
-      service.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'pickup', deliveryAddress: undefined }),
-    ).rejects.toBeInstanceOf(ValidationException)
+    let thrown: unknown
+    try {
+      await service.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'pickup', deliveryAddress: undefined })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(ValidationException)
   })
 
   it('rejects fulfillment methods disabled on any ordered product', async () => {
@@ -582,8 +586,8 @@ describe('OrderService.summaryForShop', () => {
       customerName: 'Zaki',
       orderCount: 1,
       totalJars: 2,
-      totalSalesSen: 7100,
-      balanceSen: 7100,
+      totalSalesSen: 6100,
+      balanceSen: 6100,
     })
   })
 })

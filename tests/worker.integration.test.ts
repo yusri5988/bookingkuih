@@ -1,7 +1,7 @@
 import { exports, env } from 'cloudflare:workers'
 import { Client } from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
-import schemaSql from '@/database/migrations/0000_init.sql'
+import schemaSql from '@/database/migrations/20261205055841_init/migration.sql?raw'
 
 const passwordHash = 'pbkdf2$120000$ZGVtby1zYWx0LTE2$mQbiV_eW3dNqYlkuF-SaN6KC1nymWA3tUzZh64DMTyc'
 let loginClientIp = 1
