@@ -37,7 +37,11 @@ function SubscriptionContent() {
           <section className="mk-subscription">
             <div>
               <p>Pakej semasa</p>
-              <h2>{subscription ? subscription.planName ?? 'Percubaan percuma' : 'Tiada rekod langganan'}</h2>
+              <h2>
+                {subscription
+                  ? subscription.planName ?? (subscription.license ? 'Lesen TheBrainlogic' : 'Percubaan percuma')
+                  : 'Tiada rekod langganan'}
+              </h2>
             </div>
             {subscription && (
               <>
@@ -49,6 +53,21 @@ function SubscriptionContent() {
                       : `${formatDate(subscription.startsAt)} · Tiada had tempoh`}
                   </strong>
                 </div>
+                {subscription.license ? (
+                  <div>
+                    <p>Jenis lesen</p>
+                    <strong className={`apple-badge ${subscription.license.kind === 'paid' ? 'apple-badge-green' : 'bk-badge-orange'}`}>
+                      {subscription.license.kind === 'paid'
+                        ? `Berbayar · ${formatRM(subscription.license.orderAmountMinor)}`
+                        : 'Percuma (RM0)'}
+                    </strong>
+                    {subscription.license.orderNumber ? (
+                      <small style={{ display: 'block', marginTop: 4 }}>
+                        Pesanan {subscription.license.orderNumber} ({subscription.license.orderPaymentMethod})
+                      </small>
+                    ) : null}
+                  </div>
+                ) : null}
                 <strong className="apple-badge">{STATUS_LABELS[subscription.status]}</strong>
                 {['expired', 'suspended'].includes(subscription.status) && (
                   <p className="mk-notice">Langganan tidak aktif. Hubungi pentadbir platform untuk menyambung semula.</p>

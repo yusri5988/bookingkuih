@@ -80,11 +80,16 @@ export function dashboardServiceFrom(db: Database) {
 }
 
 export function subscriptionServiceFrom(db: Database) {
-  return new SubscriptionService(new SubscriptionRepository(db))
+  return new SubscriptionService(new SubscriptionRepository(db), new ProductLicenseRepository(db))
 }
 
 export function adminServiceFrom(db: Database) {
-  return new AdminService(new ShopRepository(db), new OrderRepository(db), new SubscriptionRepository(db))
+  return new AdminService(
+    new ShopRepository(db),
+    new OrderRepository(db),
+    new SubscriptionRepository(db),
+    new ProductLicenseRepository(db),
+  )
 }
 
 export function uploadServiceFrom(env: AppEnv['Bindings']) {

@@ -164,7 +164,7 @@ export default function Register({ requireLicense = false }: { requireLicense?: 
                       id="register-license-code"
                       name="licenseCode"
                       type="text"
-                      placeholder="TBL-PROD-XXXX-XXXX"
+                      placeholder="Contoh: ABCD1234EFG"
                       value={licenseCode}
                       onChange={(e) => { setLicenseCode(e.target.value); clearFieldError('code') }}
                       autoComplete="off"

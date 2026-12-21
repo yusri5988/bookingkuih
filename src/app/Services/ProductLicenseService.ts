@@ -3,7 +3,7 @@ import type { ClaimCallbackOutbox } from '@/app/Models/ProductLicense'
 import type { UserResource } from '@/app/Models/User'
 import type { ProductLicenseRepositoryContract } from '@/app/Repositories/ProductLicenseRepository'
 import type { UserService } from '@/app/Services/UserService'
-import { DEFAULT_PAYMENT_METHODS, slugify } from '@/app/Services/ShopService'
+import { DEFAULT_PAYMENT_METHODS, isReservedShopSlug, slugify } from '@/app/Services/ShopService'
 import { normalizeLicenseCode } from '@/app/Services/MarketingWebhookService'
 
 export type LicenseRegistrationInput = {
@@ -36,6 +36,8 @@ export class ProductLicenseService {
     }
 
     const code = normalizeLicenseCode(input.code)
+    const rawSlug = slugify(input.name)
+    const slugBase = isReservedShopSlug(rawSlug) ? `${rawSlug}-kedai` : rawSlug
     const passwordHash = await this.userService.hashPassword(input.password)
     const claimedAt = new Date()
     const claimEventId = `claim-evt-${crypto.randomUUID()}`
@@ -46,7 +48,7 @@ export class ProductLicenseService {
       name: input.name,
       email: input.email,
       passwordHash,
-      slugBase: slugify(input.name),
+      slugBase,
       paymentMethods: [...DEFAULT_PAYMENT_METHODS],
       claimEventId,
       claimedAt,

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AppLayout } from '../../components/AppLayout'
 import {
   FULFILLMENT_LABELS,
+  ORDER_PAYMENT_KIND_LABELS,
+  ORDER_PAYMENT_STATUS_LABELS,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -12,6 +14,7 @@ import {
   rmInputValue,
   senFromRMInput,
   whatsappDigits,
+  type OrderPaymentStatus,
   type OrderResource,
   type OrderStatus,
   type OrderSummaryResource,
@@ -31,6 +34,12 @@ import {
 
 type OrdersTab = 'customers' | 'products'
 type DetailIconName = 'user' | 'delivery' | 'bag' | 'sliders'
+
+const PAYMENT_RECEIPT_BADGE: Record<OrderPaymentStatus, string> = {
+  pending_review: 'bk-badge-purple',
+  approved: 'apple-badge-green',
+  rejected: 'bk-badge-red',
+}
 
 function DetailIcon({ name }: { name: DetailIconName }) {
   const icons: Record<DetailIconName, ReactNode> = {
@@ -94,6 +103,9 @@ function OrdersContent() {
   const [draftOrderStatus, setDraftOrderStatus] = useState<OrderStatus>('received')
   const [draftPaidRm, setDraftPaidRm] = useState('')
   const [savingDetail, setSavingDetail] = useState(false)
+  const [reviewingPaymentId, setReviewingPaymentId] = useState<number | null>(null)
+  const [rejectingPaymentId, setRejectingPaymentId] = useState<number | null>(null)
+  const [rejectionReason, setRejectionReason] = useState('')
 
   const load = useCallback(async () => {
     const sharedFilters = {
@@ -121,6 +133,8 @@ function OrdersContent() {
       setDraftPaymentStatus(selected.paymentStatus)
       setDraftOrderStatus(selected.orderStatus)
       setDraftPaidRm(rmInputValue(selected.amountPaidSen))
+      setRejectingPaymentId(null)
+      setRejectionReason('')
     }
   }, [selected])
 
@@ -141,10 +155,15 @@ function OrdersContent() {
     setError('')
     setSuccess('')
     try {
+      const hasPaymentLedger = selected.payments.length > 0
       const updated = await api.updateOrder(selected.id, {
-        paymentStatus: draftPaymentStatus,
         orderStatus: draftOrderStatus,
-        amountPaidSen: senFromRMInput(draftPaidRm) ?? 0,
+        ...(hasPaymentLedger
+          ? {}
+          : {
+              paymentStatus: draftPaymentStatus,
+              amountPaidSen: senFromRMInput(draftPaidRm) ?? 0,
+            }),
       })
       setSelected(current => current?.id === updated.id ? updated : current)
       setSuccess(`Tempahan ${updated.orderNumber} dikemas kini.`)
@@ -153,6 +172,43 @@ function OrdersContent() {
       setError(errorText(err))
     } finally {
       setSavingDetail(false)
+    }
+  }
+
+  async function reviewPayment(paymentId: number, status: 'approved' | 'rejected') {
+    if (!selected) return
+    setError('')
+    setSuccess('')
+
+    if (status === 'rejected' && rejectingPaymentId !== paymentId) {
+      setRejectingPaymentId(paymentId)
+      setRejectionReason('')
+      return
+    }
+    if (status === 'rejected' && !rejectionReason.trim()) {
+      setError('Sila nyatakan sebab resit ditolak.')
+      return
+    }
+
+    setReviewingPaymentId(paymentId)
+    try {
+      const updated = await api.reviewOrderPayment(selected.id, paymentId, {
+        status,
+        rejectionReason: status === 'rejected' ? rejectionReason.trim() : null,
+      })
+      setSelected((current) => current?.id === updated.id ? updated : current)
+      setRejectingPaymentId(null)
+      setRejectionReason('')
+      setSuccess(
+        status === 'approved'
+          ? `Resit bayaran untuk ${updated.orderNumber} diluluskan.`
+          : `Resit bayaran untuk ${updated.orderNumber} ditolak.`,
+      )
+      await load()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setReviewingPaymentId(null)
     }
   }
 
@@ -173,6 +229,11 @@ function OrdersContent() {
   const showingCustomerOrders = activeTab === 'customers' && customerDrilldown !== null
   const detailTotalJars = selected ? selected.items.reduce((sum, item) => sum + item.quantity, 0) : 0
   const detailBalanceSen = selected ? Math.max(0, selected.totalSen - selected.amountPaidSen) : 0
+  const detailLatestReceiptUrl = selected
+    ? (selected.payments.length > 0
+        ? selected.payments[selected.payments.length - 1]?.proofUrl ?? null
+        : selected.paymentProofUrl)
+    : null
   const draftPaidSen = senFromRMInput(draftPaidRm) ?? 0
   const draftBalanceSen = selected ? Math.max(0, selected.totalSen - draftPaidSen) : 0
 
@@ -477,64 +538,155 @@ function OrdersContent() {
                   <DetailIcon name="delivery" />
                   <div>
                     <h3>Penerimaan &amp; pembayaran</h3>
-                    <p>Kaedah serahan, jadual pilihan dan pengesahan bukti bayaran.</p>
+                    <p>Kaedah serahan dan pengesahan bukti bayaran.</p>
                   </div>
                 </header>
                 <div className="mk-detail-grid">
                   <DetailField label="Cara penerimaan" value={FULFILLMENT_LABELS[selected.fulfillmentMethod]} />
+                  <DetailField label="Kaedah pembayaran" value={PAYMENT_METHOD_LABELS[selected.paymentMethod]} />
+                  <DetailField label="Status bayaran semasa" value={PAYMENT_STATUS_LABELS[selected.paymentStatus]} />
                   <DetailField
-                    label={selected.fulfillmentMethod === 'pickup' ? 'Tarikh pengambilan' : 'Tarikh penghantaran'}
-                    value={selected.pickupDate || 'Tidak ditetapkan'}
-                    muted={!selected.pickupDate}
+                    label="Bukti bayaran"
+                    muted={!detailLatestReceiptUrl}
+                    value={
+                      detailLatestReceiptUrl ? (
+                        <a href={detailLatestReceiptUrl} target="_blank" rel="noreferrer">
+                          Lihat bukti bayaran ↗
+                        </a>
+                      ) : (
+                        'Belum dimuat naik'
+                      )
+                    }
                   />
-                  {selected.fulfillmentMethod === 'pickup' ? (
-                    <>
-                      <DetailField
-                        label="Slot masa pengambilan"
-                        value={selected.pickupSlot || 'Tiada slot khusus'}
-                        muted={!selected.pickupSlot}
-                      />
-                      <DetailField label="Kaedah pembayaran" value={PAYMENT_METHOD_LABELS[selected.paymentMethod]} />
-                      <DetailField label="Status bayaran semasa" value={PAYMENT_STATUS_LABELS[selected.paymentStatus]} />
-                      <DetailField
-                        label="Bukti bayaran"
-                        muted={!selected.paymentProofUrl}
-                        value={
-                          selected.paymentProofUrl ? (
-                            <a href={selected.paymentProofUrl} target="_blank" rel="noreferrer">
-                              Lihat bukti bayaran ↗
-                            </a>
-                          ) : (
-                            'Belum dimuat naik'
-                          )
-                        }
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <DetailField label="Kaedah pembayaran" value={PAYMENT_METHOD_LABELS[selected.paymentMethod]} />
-                      <DetailField
-                        label="Bukti bayaran"
-                        muted={!selected.paymentProofUrl}
-                        value={
-                          selected.paymentProofUrl ? (
-                            <a href={selected.paymentProofUrl} target="_blank" rel="noreferrer">
-                              Lihat bukti bayaran ↗
-                            </a>
-                          ) : (
-                            'Belum dimuat naik'
-                          )
-                        }
-                      />
-                      <DetailField
-                        label="Alamat penghantaran"
-                        value={selected.deliveryAddress || 'Tiada alamat penghantaran.'}
-                        multiline
-                        muted={!selected.deliveryAddress}
-                      />
-                    </>
-                  )}
+                  {selected.fulfillmentMethod !== 'pickup' ? (
+                    <DetailField
+                      label="Alamat penghantaran"
+                      value={selected.deliveryAddress || 'Tiada alamat penghantaran.'}
+                      multiline
+                      muted={!selected.deliveryAddress}
+                    />
+                  ) : null}
                 </div>
+              </section>
+
+              <section className="bk-card mk-detail-card">
+                <header className="mk-detail-card-head">
+                  <DetailIcon name="sliders" />
+                  <div>
+                    <h3>Sejarah pembayaran</h3>
+                    <p>Semak setiap resit deposit, baki atau bayaran penuh secara berasingan.</p>
+                  </div>
+                </header>
+                {selected.payments.length === 0 ? (
+                  <p className="mk-summary-note" style={{ marginTop: 14 }}>
+                    {selected.paymentProofUrl
+                      ? 'Tiada resit dalam lejar baharu. Bukti bayaran lama masih boleh dilihat pada bahagian penerimaan di atas.'
+                      : 'Pelanggan belum memuat naik resit bayaran.'}
+                  </p>
+                ) : (
+                  <div style={{ marginTop: 8 }}>
+                    {selected.payments.map((payment) => (
+                      <article
+                        key={payment.id}
+                        style={{ padding: '14px 0', borderBottom: '1px solid rgba(0,0,0,0.06)' }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+                          <div>
+                            <strong>{ORDER_PAYMENT_KIND_LABELS[payment.kind]} · {formatRM(payment.amountSen)}</strong>
+                            <div style={{ color: '#6e6e73', fontSize: 12.5, marginTop: 4 }}>
+                              Dihantar {formatDateTime(payment.createdAt)}
+                              {payment.reviewedAt ? ` · Disemak ${formatDateTime(payment.reviewedAt)}` : ''}
+                            </div>
+                            <div style={{ marginTop: 6 }}>
+                              <a href={payment.proofUrl} target="_blank" rel="noreferrer">Lihat resit ↗</a>
+                            </div>
+                            {payment.status === 'rejected' && payment.rejectionReason ? (
+                              <p style={{ color: '#b42318', fontSize: 13, marginTop: 6 }}>
+                                Sebab ditolak: {payment.rejectionReason}
+                              </p>
+                            ) : null}
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <span className={`apple-badge ${PAYMENT_RECEIPT_BADGE[payment.status]}`}>
+                              {ORDER_PAYMENT_STATUS_LABELS[payment.status]}
+                            </span>
+                            <div className="bk-actions" style={{ justifyContent: 'flex-end', marginTop: 10 }}>
+                              {payment.status !== 'approved' ? (
+                                <button
+                                  type="button"
+                                  className="apple-btn-primary bk-btn-small"
+                                  disabled={reviewingPaymentId !== null}
+                                  onClick={() => void reviewPayment(payment.id, 'approved')}
+                                >
+                                  {reviewingPaymentId === payment.id
+                                    ? 'Menyimpan…'
+                                    : payment.status === 'pending_review' ? 'Luluskan' : 'Tukar kepada lulus'}
+                                </button>
+                              ) : null}
+                              {payment.status !== 'rejected' ? (
+                                <button
+                                  type="button"
+                                  className="apple-btn-secondary bk-btn-small"
+                                  disabled={reviewingPaymentId !== null}
+                                  onClick={() => void reviewPayment(payment.id, 'rejected')}
+                                >
+                                  {payment.status === 'pending_review' ? 'Tolak' : 'Tukar kepada tolak'}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                        {rejectingPaymentId === payment.id ? (
+                          <div style={{ marginTop: 12 }}>
+                            <label className="apple-label" htmlFor={`reject-${payment.id}`}>Sebab penolakan</label>
+                            <textarea
+                              id={`reject-${payment.id}`}
+                              className="apple-input"
+                              rows={2}
+                              maxLength={500}
+                              value={rejectionReason}
+                              onChange={(event) => setRejectionReason(event.target.value)}
+                              placeholder="Contoh: jumlah pada resit tidak sepadan dengan bayaran."
+                            />
+                            <div className="bk-actions" style={{ marginTop: 8 }}>
+                              <button
+                                type="button"
+                                className="apple-btn-primary bk-btn-small"
+                                disabled={reviewingPaymentId !== null}
+                                onClick={() => void reviewPayment(payment.id, 'rejected')}
+                              >
+                                {reviewingPaymentId === payment.id ? 'Menyimpan…' : 'Sahkan tolak'}
+                              </button>
+                              <button
+                                type="button"
+                                className="apple-btn-secondary bk-btn-small"
+                                disabled={reviewingPaymentId !== null}
+                                onClick={() => {
+                                  setRejectingPaymentId(null)
+                                  setRejectionReason('')
+                                }}
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </article>
+                    ))}
+                  </div>
+                )}
+                {selected.payments.length > 0
+                  && selected.paymentProofUrl
+                  && !selected.payments.some((payment) => payment.proofUrl === selected.paymentProofUrl) ? (
+                    <p className="mk-summary-note" style={{ marginTop: 12 }}>
+                      Bukti bayaran lama:{' '}
+                      <a href={selected.paymentProofUrl} target="_blank" rel="noreferrer">
+                        Lihat resit terdahulu ↗
+                      </a>
+                    </p>
+                  ) : null}
+                {error ? <ErrorBox message={error} /> : null}
+                {success ? <SuccessBox message={success} /> : null}
               </section>
 
               <section className="bk-card mk-detail-card">
@@ -612,6 +764,7 @@ function OrdersContent() {
                       id="d-payment"
                       className="apple-input"
                       value={draftPaymentStatus}
+                      disabled={selected.payments.length > 0}
                       onChange={(e) => {
                         const nextStatus = e.target.value as PaymentStatus
                         setDraftPaymentStatus(nextStatus)
@@ -626,7 +779,9 @@ function OrdersContent() {
                       ))}
                     </select>
                     <small className="mk-detail-hint">
-                      Bayaran penuh mengisi jumlah tempahan secara automatik.
+                      {selected.payments.length > 0
+                        ? 'Status bayaran dikemas kini melalui semakan resit di atas.'
+                        : 'Bayaran penuh mengisi jumlah tempahan secara automatik.'}
                     </small>
                   </div>
                   <div className="apple-input-group">
@@ -657,11 +812,14 @@ function OrdersContent() {
                         className="apple-input"
                         inputMode="decimal"
                         value={draftPaidRm}
+                        disabled={selected.payments.length > 0}
                         onChange={(e) => setDraftPaidRm(e.target.value)}
                       />
                     </div>
                     <small className="mk-detail-hint">
-                      Jumlah tempahan: {formatRM(selected.totalSen)}
+                      {selected.payments.length > 0
+                        ? 'Jumlah dibayar dikira daripada resit yang diluluskan.'
+                        : `Jumlah tempahan: ${formatRM(selected.totalSen)}`}
                     </small>
                   </div>
                   <div className="apple-input-group">

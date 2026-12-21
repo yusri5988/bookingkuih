@@ -19,8 +19,6 @@ const createOrder = factory.createHandlers(slugParamRequest, createOrderRequest,
     ...body,
     customerEmail: body.customerEmail ?? null,
     deliveryAddress: body.deliveryAddress ?? null,
-    pickupDate: body.pickupDate ?? null,
-    pickupSlot: body.pickupSlot ?? null,
     notes: body.notes ?? null,
   })
   return withData(created, 201)
@@ -33,7 +31,8 @@ const trackOrder = factory.createHandlers(trackingTokenParamRequest, async (c) =
 
 const submitPaymentProof = factory.createHandlers(trackingTokenParamRequest, submitPaymentProofRequest, async (c) => {
   const { token } = c.req.valid('param')
-  const order = await orderServiceFrom(c.var.db!).submitPaymentProof(token, c.req.valid('json').paymentProofUrl)
+  const { paymentProofUrl, amountSen } = c.req.valid('json')
+  const order = await orderServiceFrom(c.var.db!).submitPaymentProof(token, paymentProofUrl, amountSen)
   return withData(order)
 })
 

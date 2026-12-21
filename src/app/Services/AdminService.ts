@@ -1,4 +1,5 @@
 import type { OrderRepositoryContract } from '@/app/Repositories/OrderRepository'
+import type { ProductLicenseRepositoryContract } from '@/app/Repositories/ProductLicenseRepository'
 import type { ShopRepositoryContract } from '@/app/Repositories/ShopRepository'
 import type { SubscriptionRepositoryContract } from '@/app/Repositories/SubscriptionRepository'
 import type { MerchantSubscriptionResource } from '@/app/Models/Subscription'
@@ -29,6 +30,7 @@ export class AdminService {
     private shopRepository: ShopRepositoryContract,
     private orderRepository: OrderRepositoryContract,
     private subscriptionRepository: SubscriptionRepositoryContract,
+    private productLicenseRepository?: ProductLicenseRepositoryContract,
   ) {}
 
   async dashboard(): Promise<AdminDashboardResource> {
@@ -40,7 +42,7 @@ export class AdminService {
     perPage: number,
   ): Promise<{ data: AdminMerchantResource[]; meta: { total: number; page: number; perPage: number } }> {
     const result = await this.shopRepository.paginateWithOwner(page, perPage)
-    const subscriptionService = new SubscriptionService(this.subscriptionRepository)
+    const subscriptionService = new SubscriptionService(this.subscriptionRepository, this.productLicenseRepository)
     const data: AdminMerchantResource[] = []
     for (const row of result.rows) {
       data.push({
@@ -51,7 +53,7 @@ export class AdminService {
         isOrderOpen: row.shop.isOrderOpen,
         ownerName: row.ownerName,
         ownerEmail: row.ownerEmail,
-        subscription: await subscriptionService.getForShop(row.shop.id),
+        subscription: await subscriptionService.getForShop(row.shop.id, row.shop.ownerUserId),
       })
     }
     return { data, meta: { total: result.total, page, perPage } }

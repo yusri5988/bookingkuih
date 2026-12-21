@@ -144,8 +144,8 @@ Product-side flow:
 Values to configure in Marketing Admin (Admin → Products):
 
 - Slug: `booking-kuih` (must equal `THEBRAINLOGIC_MARKETING_PRODUCT_SLUG`)
-- Registration link: `https://<app-origin>/register/license`
-- Webhook endpoint: `https://<app-origin>/api/webhooks/thebrainlogic/product`
+- Registration link: `https://bookingkuih.app/register/license`
+- Webhook endpoint: `https://bookingkuih.app/api/webhooks/thebrainlogic/product`
 - Sales page: `https://bookingkuih.app/` (frontend origin)
 
 Worker configuration:

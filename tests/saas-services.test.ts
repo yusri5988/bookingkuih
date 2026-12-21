@@ -15,7 +15,7 @@ import type { SubscriptionRepositoryContract, UpsertSubscriptionData } from '@/a
 import type { UploadRepositoryContract } from '@/app/Repositories/UploadRepository'
 import type { Shop } from '@/app/Models/Shop'
 import type { Product } from '@/app/Models/Product'
-import type { Order } from '@/app/Models/Order'
+import type { Order, OrderPayment } from '@/app/Models/Order'
 
 const now = new Date('2026-12-11T10:00:00Z')
 const day = 24 * 60 * 60 * 1000
@@ -111,6 +111,10 @@ function orderRepo(overrides: Partial<OrderRepositoryContract> = {}): OrderRepos
     findByTrackingTokenHash: async () => undefined,
     findItemsByOrderId: async () => [],
     findItemsByOrderIds: async () => [],
+    findPaymentsByOrderId: async () => [],
+    findPaymentsByOrderIds: async () => [],
+    createPaymentForOrder: async () => ({ status: 'not_found' }),
+    reviewPaymentForShop: async () => ({ status: 'not_found' }),
     listByShop: async () => ({ rows: [], total: 0 }),
     listSummaryRows: async () => ({ orders: [], items: [] }),
     update: async () => undefined,
@@ -252,7 +256,7 @@ describe('OrderService.createPublicOrder', () => {
     expect(tracked).not.toHaveProperty('notes')
   })
 
-  it('uses the regular price and enforces the shop pre-order ready date', async () => {
+  it('uses the regular price for pre-order items', async () => {
     const preorderShops = shopRepo({
       findBySlug: async () => fakeShop({ preorderReady: '2099-02-10' }),
     })
@@ -266,10 +270,6 @@ describe('OrderService.createPublicOrder', () => {
       items: [{ productId: 11, quantity: 3 }],
     })
     expect(order.totalSen).toBe(3 * 2800 + 800)
-    expect(order.pickupDate).toBe('2099-02-10')
-    await expect(service.createPublicOrder('kuihbyaisyah', {
-      ...input, items: [{ productId: 11, quantity: 3 }], pickupDate: '2099-02-09',
-    })).rejects.toBeInstanceOf(ValidationException)
   })
 
   it('rejects orders when the global pre-order switch is off or past the close date', async () => {
@@ -344,17 +344,6 @@ describe('OrderService.createPublicOrder', () => {
     await expect(service.createPublicOrder('kuihbyaisyah', input)).rejects.toBeInstanceOf(ValidationException)
   })
 
-  it('rejects pickup orders without a pickup date', async () => {
-    const service = new OrderService(orderRepo(), shopRepo(), productRepo())
-    let thrown: unknown
-    try {
-      await service.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'pickup', deliveryAddress: undefined })
-    } catch (error) {
-      thrown = error
-    }
-    expect(thrown).toBeInstanceOf(ValidationException)
-  })
-
   it('rejects fulfillment methods disabled on any ordered product', async () => {
     const noPostage = new OrderService(orderRepo(), shopRepo(), productRepo({
       findById: async () => fakeProduct({ postageEnabled: false }),
@@ -371,14 +360,14 @@ describe('OrderService.createPublicOrder', () => {
     const noPickup = new OrderService(orderRepo(), shopRepo(), productRepo({
       findById: async () => fakeProduct({ pickupEnabled: false }),
     }))
-    await expect(noPickup.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'pickup', pickupDate: '2099-02-10' }))
+    await expect(noPickup.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'pickup' }))
       .rejects.toBeInstanceOf(ValidationException)
   })
 
   it('applies separate fees for pickup, delivery and postage', async () => {
     const service = new OrderService(orderRepo(), shopRepo(), productRepo())
     const pickup = await service.createPublicOrder('kuihbyaisyah', {
-      ...input, fulfillmentMethod: 'pickup', deliveryAddress: undefined, pickupDate: '2099-02-10',
+      ...input, fulfillmentMethod: 'pickup', deliveryAddress: undefined,
     })
     const delivery = await service.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'cod' })
     const postage = await service.createPublicOrder('kuihbyaisyah', { ...input, fulfillmentMethod: 'courier' })
@@ -462,8 +451,6 @@ describe('OrderService.updateForShop', () => {
     customerEmail: null,
     fulfillmentMethod: 'pickup',
     deliveryAddress: null,
-    pickupDate: '2027-01-01',
-    pickupSlot: null,
     deliveryFeeSen: 0,
     subtotalSen: 5600,
     totalSen: 5600,
@@ -517,6 +504,207 @@ describe('OrderService.updateForShop', () => {
   })
 })
 
+describe('OrderService pre-order payment receipts', () => {
+  const order: Order = {
+    id: 99,
+    shopId: 1,
+    orderNumber: 'BK-PAY1',
+    trackingTokenHash: 'hash',
+    customerName: 'Siti',
+    customerPhone: '0123456789',
+    customerEmail: null,
+    fulfillmentMethod: 'courier',
+    deliveryAddress: 'No 1, Jalan Satu',
+    deliveryFeeSen: 800,
+    subtotalSen: 5600,
+    totalSen: 6400,
+    amountPaidSen: 0,
+    paymentMethod: 'manual_transfer',
+    paymentStatus: 'unpaid',
+    orderStatus: 'received',
+    source: 'online',
+    paymentProofUrl: null,
+    notes: null,
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  const preorderItem = {
+    id: 1,
+    orderId: 99,
+    productId: 11,
+    saleType: 'preorder' as const,
+    productName: 'Tart Nenas',
+    piecesPerJar: 50,
+    unitPriceSen: 2800,
+    quantity: 2,
+    lineTotalSen: 5600,
+    createdAt: now,
+  }
+
+  function receipt(overrides: Partial<OrderPayment> = {}): OrderPayment {
+    return {
+      id: 1,
+      orderId: 99,
+      kind: 'deposit',
+      amountSen: 2000,
+      proofUrl: 'https://cdn.example.com/deposit.png',
+      status: 'pending_review',
+      rejectionReason: null,
+      reviewedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      ...overrides,
+    }
+  }
+
+  it('stores a deposit receipt and exposes payment details on tracking', async () => {
+    let stored: Parameters<OrderRepositoryContract['createPaymentForOrder']>[0] | undefined
+    const payment = receipt()
+    const service = new OrderService(
+      orderRepo({
+        findByTrackingTokenHash: async () => order,
+        findItemsByOrderId: async () => [preorderItem],
+        findPaymentsByOrderId: async () => [payment],
+        createPaymentForOrder: async (data) => {
+          stored = data
+          return {
+            status: 'ok',
+            payment,
+            order: {
+              ...order,
+              paymentStatus: 'pending_review',
+              paymentProofUrl: data.proofUrl,
+              updatedAt: now,
+            },
+          }
+        },
+      }),
+      shopRepo(),
+      productRepo(),
+    )
+
+    const tracked = await service.submitPaymentProof(
+      'tracking-token',
+      'https://cdn.example.com/deposit.png',
+      2000,
+    )
+
+    expect(stored).toMatchObject({
+      orderId: 99,
+      kind: 'deposit',
+      amountSen: 2000,
+      proofUrl: 'https://cdn.example.com/deposit.png',
+    })
+    expect(tracked.paymentStatus).toBe('pending_review')
+    expect(tracked.payments).toHaveLength(1)
+    expect(tracked.payments[0]).toMatchObject({ kind: 'deposit', status: 'pending_review' })
+    expect(tracked.paymentDetails).toMatchObject({
+      shopName: 'Kuih by Aisyah',
+      bankInfo: 'Maybank 1234',
+    })
+  })
+
+  it('uses the balance kind for a later pre-order payment', async () => {
+    let storedKind: OrderPayment['kind'] | undefined
+    const deposit = receipt({ status: 'approved', reviewedAt: now })
+    const balance = receipt({
+      id: 2,
+      kind: 'balance',
+      amountSen: 4400,
+      proofUrl: 'https://cdn.example.com/balance.png',
+    })
+    const service = new OrderService(
+      orderRepo({
+        findByTrackingTokenHash: async () => ({
+          ...order,
+          amountPaidSen: 2000,
+          paymentStatus: 'deposit_paid',
+          paymentProofUrl: deposit.proofUrl,
+        }),
+        findItemsByOrderId: async () => [preorderItem],
+        findPaymentsByOrderId: async () => [deposit, balance],
+        createPaymentForOrder: async (data) => {
+          storedKind = data.kind
+          return {
+            status: 'ok',
+            payment: balance,
+            order: {
+              ...order,
+              amountPaidSen: 2000,
+              paymentStatus: 'pending_review',
+              paymentProofUrl: data.proofUrl,
+            },
+          }
+        },
+      }),
+      shopRepo(),
+      productRepo(),
+    )
+
+    const tracked = await service.submitPaymentProof(
+      'tracking-token',
+      'https://cdn.example.com/balance.png',
+      4400,
+    )
+
+    expect(storedKind).toBe('balance')
+    expect(tracked.amountPaidSen).toBe(2000)
+    expect(tracked.payments.map((payment) => payment.kind)).toEqual(['deposit', 'balance'])
+  })
+
+  it('requires ready-stock orders to be paid in full', async () => {
+    const service = new OrderService(
+      orderRepo({
+        findByTrackingTokenHash: async () => order,
+        findItemsByOrderId: async () => [{ ...preorderItem, saleType: 'readystock' }],
+      }),
+      shopRepo({ findBySlug: async () => fakeShop({ saleType: 'readystock' }) }),
+      productRepo(),
+    )
+
+    await expect(service.submitPaymentProof(
+      'tracking-token',
+      'https://cdn.example.com/partial.png',
+      1000,
+    )).rejects.toBeInstanceOf(ValidationException)
+  })
+
+  it('returns the recalculated order after a merchant approves a receipt', async () => {
+    const pending = receipt({ kind: 'balance', amountSen: 4400 })
+    const approved: OrderPayment = {
+      ...pending,
+      status: 'approved',
+      reviewedAt: now,
+      updatedAt: now,
+    }
+    const service = new OrderService(
+      orderRepo({
+        reviewPaymentForShop: async () => ({
+          status: 'ok',
+          payment: approved,
+          order: {
+            ...order,
+            amountPaidSen: 6400,
+            paymentStatus: 'fully_paid',
+            paymentProofUrl: approved.proofUrl,
+          },
+        }),
+        findItemsByOrderId: async () => [preorderItem],
+        findPaymentsByOrderId: async () => [approved],
+      }),
+      shopRepo(),
+      productRepo(),
+    )
+
+    const reviewed = await service.reviewPaymentForShop(1, 99, pending.id, 'approved', null)
+
+    expect(reviewed.amountPaidSen).toBe(6400)
+    expect(reviewed.paymentStatus).toBe('fully_paid')
+    expect(reviewed.payments[0]).toMatchObject({ status: 'approved', amountSen: 4400 })
+  })
+})
+
 describe('OrderService.summaryForShop', () => {
   it('aggregates totals by product and normalized customer phone', async () => {
     const baseOrder: Order = {
@@ -529,8 +717,6 @@ describe('OrderService.summaryForShop', () => {
       customerEmail: null,
       fulfillmentMethod: 'pickup',
       deliveryAddress: null,
-      pickupDate: '2027-01-01',
-      pickupSlot: null,
       deliveryFeeSen: 0,
       subtotalSen: 5600,
       totalSen: 5600,

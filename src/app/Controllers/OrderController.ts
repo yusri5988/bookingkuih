@@ -2,7 +2,9 @@ import { factory, orderServiceFrom } from '@/app/Services/AppServiceProvider'
 import {
   listOrdersRequest,
   orderIdParamRequest,
+  orderPaymentParamsRequest,
   orderSummaryRequest,
+  reviewOrderPaymentRequest,
   updateOrderRequest,
 } from '@/app/Requests/OrderRequest'
 import { merchantShopFor } from '@/app/Controllers/merchantShop'
@@ -34,4 +36,22 @@ const update = factory.createHandlers(orderIdParamRequest, updateOrderRequest, a
   return withData(order)
 })
 
-export const OrderController = { index, summary, show, update }
+const reviewPayment = factory.createHandlers(
+  orderPaymentParamsRequest,
+  reviewOrderPaymentRequest,
+  async (c) => {
+    const shop = await merchantShopFor(c)
+    const { id, paymentId } = c.req.valid('param')
+    const { status, rejectionReason } = c.req.valid('json')
+    const order = await orderServiceFrom(c.var.db!).reviewPaymentForShop(
+      shop.id,
+      id,
+      paymentId,
+      status,
+      rejectionReason ?? null,
+    )
+    return withData(order)
+  },
+)
+
+export const OrderController = { index, summary, show, update, reviewPayment }

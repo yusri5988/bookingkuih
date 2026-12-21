@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import '../merchant.css'
 import ketupat from '../assets/images/ketupat.svg'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { ApiErrorException, api, getToken, clearToken, type UserResource } from '../lib/api'

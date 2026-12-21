@@ -31,6 +31,7 @@ merchantRoutes.get('/orders', ...OrderController.index)
 merchantRoutes.get('/orders/summary', ...OrderController.summary)
 merchantRoutes.get('/orders/:id', ...OrderController.show)
 merchantRoutes.patch('/orders/:id', ...OrderController.update)
+merchantRoutes.patch('/orders/:id/payments/:paymentId', ...OrderController.reviewPayment)
 
 // Dashboard
 merchantRoutes.get('/dashboard', ...DashboardController.merchant)

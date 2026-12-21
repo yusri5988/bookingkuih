@@ -1,12 +1,36 @@
 import { productOpenForOrder } from '@/helpers/sales'
 import { and, asc, count, desc, eq, ilike, inArray, ne, or } from 'drizzle-orm'
 import type { Database } from '@/database/client'
-import { orderItems, orders, products, shops } from '@/database/schema'
-import type { Order, OrderItem } from '@/app/Models/Order'
+import { orderItems, orderPayments, orders, products, shops } from '@/database/schema'
+import type { Order, OrderItem, OrderPayment } from '@/app/Models/Order'
 import { ProductChangedError } from '@/app/Exceptions/ProductChangedError'
 
 export type NewOrderData = Omit<Order, 'id' | 'createdAt' | 'updatedAt'>
 export type NewOrderItemData = Omit<OrderItem, 'id' | 'orderId' | 'createdAt'>
+export type NewOrderPaymentData = Pick<
+  OrderPayment,
+  'orderId' | 'kind' | 'amountSen' | 'proofUrl'
+>
+export type OrderPaymentReviewData = {
+  status: Extract<OrderPayment['status'], 'approved' | 'rejected'>
+  rejectionReason: string | null
+}
+
+export type PaymentSubmissionResult =
+  | { status: 'ok'; payment: OrderPayment; order: Order }
+  | { status: 'not_found' }
+  | {
+      status: 'unavailable'
+      reason: 'pending_review' | 'fully_paid' | 'refunded' | 'cancelled'
+    }
+  | { status: 'exceeds_balance'; outstandingSen: number }
+
+export type PaymentReviewResult =
+  | { status: 'ok'; payment: OrderPayment; order: Order }
+  | { status: 'not_found' }
+  | { status: 'refunded' }
+  | { status: 'invalid_amount' }
+  | { status: 'exceeds_balance'; outstandingSen: number }
 
 export type ProductCheck = {
   updatedAt: Date
@@ -34,6 +58,17 @@ export type GlobalStats = {
   totalSalesSen: number
 }
 
+function paymentStatusFor(
+  amountPaidSen: number,
+  totalSen: number,
+  pendingCount: number,
+): Order['paymentStatus'] {
+  if (amountPaidSen >= totalSen) return 'fully_paid'
+  if (pendingCount > 0) return 'pending_review'
+  if (amountPaidSen > 0) return 'deposit_paid'
+  return 'unpaid'
+}
+
 export interface OrderRepositoryContract {
   createOrderWithItems(
     order: NewOrderData,
@@ -45,6 +80,15 @@ export interface OrderRepositoryContract {
   findByTrackingTokenHash(hash: string): Promise<Order | undefined>
   findItemsByOrderId(orderId: number): Promise<OrderItem[]>
   findItemsByOrderIds(orderIds: number[]): Promise<OrderItem[]>
+  findPaymentsByOrderId(orderId: number): Promise<OrderPayment[]>
+  findPaymentsByOrderIds(orderIds: number[]): Promise<OrderPayment[]>
+  createPaymentForOrder(data: NewOrderPaymentData): Promise<PaymentSubmissionResult>
+  reviewPaymentForShop(
+    shopId: number,
+    orderId: number,
+    paymentId: number,
+    review: OrderPaymentReviewData,
+  ): Promise<PaymentReviewResult>
   listByShop(shopId: number, filters: OrderListFilters): Promise<{ rows: Order[]; total: number }>
   listSummaryRows(shopId: number, filters: OrderSummaryFilters): Promise<{ orders: Order[]; items: OrderItem[] }>
   update(id: number, data: Partial<NewOrderData>): Promise<Order | undefined>
@@ -108,6 +152,133 @@ export class OrderRepository implements OrderRepositoryContract {
     if (orderIds.length === 0) return []
     const rows = await this.db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds))
     return rows
+  }
+
+  async findPaymentsByOrderId(orderId: number): Promise<OrderPayment[]> {
+    return this.db
+      .select()
+      .from(orderPayments)
+      .where(eq(orderPayments.orderId, orderId))
+      .orderBy(asc(orderPayments.createdAt), asc(orderPayments.id))
+  }
+
+  async findPaymentsByOrderIds(orderIds: number[]): Promise<OrderPayment[]> {
+    if (orderIds.length === 0) return []
+    return this.db
+      .select()
+      .from(orderPayments)
+      .where(inArray(orderPayments.orderId, orderIds))
+      .orderBy(asc(orderPayments.orderId), asc(orderPayments.createdAt), asc(orderPayments.id))
+  }
+
+  async createPaymentForOrder(data: NewOrderPaymentData): Promise<PaymentSubmissionResult> {
+    return this.db.transaction(async (tx) => {
+      const [order] = await tx.select().from(orders).where(eq(orders.id, data.orderId)).for('update')
+      if (!order) return { status: 'not_found' }
+
+      if (order.orderStatus === 'cancelled') return { status: 'unavailable', reason: 'cancelled' }
+      if (order.paymentStatus === 'refunded') return { status: 'unavailable', reason: 'refunded' }
+      if (order.paymentStatus === 'pending_review') {
+        return { status: 'unavailable', reason: 'pending_review' }
+      }
+      if (order.paymentStatus === 'fully_paid') return { status: 'unavailable', reason: 'fully_paid' }
+
+      const outstandingSen = Math.max(0, order.totalSen - order.amountPaidSen)
+      if (outstandingSen === 0) return { status: 'unavailable', reason: 'fully_paid' }
+      if (data.amountSen > outstandingSen) {
+        return { status: 'exceeds_balance', outstandingSen }
+      }
+
+      const [payment] = await tx.insert(orderPayments).values({
+        orderId: data.orderId,
+        kind: data.kind,
+        amountSen: data.amountSen,
+        proofUrl: data.proofUrl,
+        status: 'pending_review',
+        rejectionReason: null,
+      }).returning()
+      if (!payment) throw new Error('Order payment insert returned no row.')
+
+      const [updated] = await tx
+        .update(orders)
+        .set({ paymentStatus: 'pending_review', updatedAt: new Date() })
+        .where(eq(orders.id, order.id))
+        .returning()
+      if (!updated) throw new Error('Order payment update returned no row.')
+
+      return { status: 'ok', payment, order: updated }
+    })
+  }
+
+  async reviewPaymentForShop(
+    shopId: number,
+    orderId: number,
+    paymentId: number,
+    review: OrderPaymentReviewData,
+  ): Promise<PaymentReviewResult> {
+    return this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.shopId, shopId)))
+        .for('update')
+      if (!order) return { status: 'not_found' }
+      if (order.paymentStatus === 'refunded') return { status: 'refunded' }
+
+      const [payment] = await tx
+        .select()
+        .from(orderPayments)
+        .where(and(eq(orderPayments.id, paymentId), eq(orderPayments.orderId, order.id)))
+        .for('update')
+      if (!payment) return { status: 'not_found' }
+
+      const baseAmountSen = order.amountPaidSen
+        - (payment.status === 'approved' ? payment.amountSen : 0)
+      if (baseAmountSen < 0) return { status: 'invalid_amount' }
+
+      const reviewedAmountSen = review.status === 'approved'
+        ? baseAmountSen + payment.amountSen
+        : baseAmountSen
+      if (reviewedAmountSen > order.totalSen) {
+        return {
+          status: 'exceeds_balance',
+          outstandingSen: Math.max(0, order.totalSen - baseAmountSen),
+        }
+      }
+
+      const now = new Date()
+      const [reviewed] = await tx
+        .update(orderPayments)
+        .set({
+          status: review.status,
+          rejectionReason: review.status === 'rejected' ? review.rejectionReason : null,
+          reviewedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(orderPayments.id, payment.id))
+        .returning()
+      if (!reviewed) throw new Error('Order payment review returned no row.')
+
+      const [pending] = await tx
+        .select({ total: count() })
+        .from(orderPayments)
+        .where(and(eq(orderPayments.orderId, order.id), eq(orderPayments.status, 'pending_review')))
+      const pendingCount = pending?.total ?? 0
+      const paymentStatus = paymentStatusFor(reviewedAmountSen, order.totalSen, pendingCount)
+
+      const [updated] = await tx
+        .update(orders)
+        .set({
+          amountPaidSen: reviewedAmountSen,
+          paymentStatus,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id))
+        .returning()
+      if (!updated) throw new Error('Order review update returned no row.')
+
+      return { status: 'ok', payment: reviewed, order: updated }
+    })
   }
 
   async listByShop(shopId: number, filters: OrderListFilters): Promise<{ rows: Order[]; total: number }> {

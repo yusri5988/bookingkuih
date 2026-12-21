@@ -1,0 +1,57 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "114adc8d-4aba-4781-a4fc-c0a6f40ea036",
+  "prevIds": [
+    "9534c62e-663d-43c2-96f3-c67e769479f7"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "orders",
+        "pickup_date"
+      ],
+      "writes": [
+        "s|col|public.orders.pickup_date",
+        "n|col|public.orders.pickup_date",
+        "e|col|public.orders.pickup_date"
+      ],
+      "reads": [
+        "n|tbl|public.orders",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "orders",
+        "pickup_slot"
+      ],
+      "writes": [
+        "s|col|public.orders.pickup_slot",
+        "n|col|public.orders.pickup_slot",
+        "e|col|public.orders.pickup_slot"
+      ],
+      "reads": [
+        "n|tbl|public.orders",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"orders\",\"pickup_date\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"orders\",\"pickup_slot\"]"
+    }
+  ]
+}

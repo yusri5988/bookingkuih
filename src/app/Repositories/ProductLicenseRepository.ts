@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, lte, ne } from 'drizzle-orm'
 import type { Database } from '@/database/client'
 import {
   claimCallbackOutbox,
@@ -48,6 +48,7 @@ export type ClaimCallbackResult =
 export interface ProductLicenseRepositoryContract {
   recordPaidOrderDelivery(input: PaidOrderDeliveryInput): Promise<'stored' | 'duplicate'>
   findUnclaimedByCode(code: string, productSlug: string): Promise<ProductLicense | undefined>
+  findClaimedByUserId(userId: number): Promise<ProductLicense | undefined>
   registerWithLicense(input: RegisterWithLicenseInput): Promise<RegisterWithLicenseResult>
   findDueCallbacks(now: Date, limit: number): Promise<ClaimCallbackOutbox[]>
   recordCallbackResult(claimEventId: string, result: ClaimCallbackResult): Promise<void>
@@ -102,6 +103,21 @@ export class ProductLicenseRepository implements ProductLicenseRepositoryContrac
           eq(productLicenses.status, 'unclaimed'),
         )
       )
+      .limit(1)
+    return row
+  }
+
+  async findClaimedByUserId(userId: number): Promise<ProductLicense | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(productLicenses)
+      .where(
+        and(
+          eq(productLicenses.claimedByUserId, userId),
+          eq(productLicenses.status, 'claimed'),
+        )
+      )
+      .orderBy(desc(productLicenses.claimedAt), desc(productLicenses.id))
       .limit(1)
     return row
   }

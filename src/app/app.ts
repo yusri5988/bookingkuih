@@ -35,7 +35,7 @@ app.use('*', secureHeaders({
     microphone: [],
   },
   referrerPolicy: 'strict-origin-when-cross-origin',
-  strictTransportSecurity: false,
+  strictTransportSecurity: 'max-age=15552000',
   xContentTypeOptions: 'nosniff',
   xFrameOptions: 'DENY',
 }))

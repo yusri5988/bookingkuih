@@ -1,5 +1,5 @@
 import { FULFILLMENT_LABELS, fulfillmentFeeSen, productSupportsFulfillment } from '@/helpers/fulfillment'
-import { preorderOpen, productOpenForOrder, todayMalaysia } from '@/helpers/sales'
+import { preorderOpen, productOpenForOrder } from '@/helpers/sales'
 import type {
   ProductCheck,
   NewOrderData,
@@ -16,9 +16,12 @@ import type {
   FulfillmentMethod,
   Order,
   OrderItem,
+  OrderPayment,
+  OrderPaymentKind,
   OrderResource,
   PaymentMethod,
   PaymentStatus,
+  PublicOrderPaymentDetails,
   PublicOrderResource,
 } from '@/app/Models/Order'
 import type { Shop } from '@/app/Models/Shop'
@@ -34,8 +37,6 @@ export type CreateOrderInput = {
   customerEmail?: string | null
   fulfillmentMethod: FulfillmentMethod
   deliveryAddress?: string | null
-  pickupDate?: string | null
-  pickupSlot?: string | null
   paymentMethod: PaymentMethod
   notes?: string | null
   items: CreateOrderItemInput[]
@@ -101,7 +102,7 @@ export class OrderService {
     private productRepository: ProductRepositoryContract,
   ) {}
 
-  toResource(order: Order, items: OrderItem[]): OrderResource {
+  toResource(order: Order, items: OrderItem[], payments: OrderPayment[] = []): OrderResource {
     return {
       id: order.id,
       shopId: order.shopId,
@@ -111,8 +112,6 @@ export class OrderService {
       customerEmail: order.customerEmail,
       fulfillmentMethod: order.fulfillmentMethod,
       deliveryAddress: order.deliveryAddress,
-      pickupDate: order.pickupDate,
-      pickupSlot: order.pickupSlot,
       deliveryFeeSen: order.deliveryFeeSen,
       subtotalSen: order.subtotalSen,
       totalSen: order.totalSen,
@@ -133,15 +132,34 @@ export class OrderService {
         quantity: item.quantity,
         lineTotalSen: item.lineTotalSen,
       })),
+      payments: payments.map((payment) => this.toPaymentResource(payment)),
       createdAt: order.createdAt.toISOString(),
       updatedAt: order.updatedAt.toISOString(),
     }
   }
 
-  toPublicResource(order: Order, items: OrderItem[]): PublicOrderResource {
+  toPaymentResource(payment: OrderPayment) {
+    return {
+      id: payment.id,
+      kind: payment.kind,
+      amountSen: payment.amountSen,
+      proofUrl: payment.proofUrl,
+      status: payment.status,
+      rejectionReason: payment.rejectionReason,
+      reviewedAt: payment.reviewedAt?.toISOString() ?? null,
+      createdAt: payment.createdAt.toISOString(),
+    }
+  }
+
+  toPublicResource(
+    order: Order,
+    items: OrderItem[],
+    payments: OrderPayment[] = [],
+    paymentDetails: PublicOrderPaymentDetails | null = null,
+  ): PublicOrderResource {
     const { shopId: _shopId, notes: _notes, source: _source, customerEmail: _email, ...rest } =
-      this.toResource(order, items)
-    return rest
+      this.toResource(order, items, payments)
+    return { ...rest, paymentDetails }
   }
 
   async createPublicOrder(slug: string, input: CreateOrderInput): Promise<CreatedOrder> {
@@ -167,10 +185,6 @@ export class OrderService {
 
     const resolvedItems: NewOrderItemData[] = []
     const productChecksById = new Map<number, ProductCheck>()
-    let earliest = todayMalaysia()
-    if (shop.saleType === 'preorder' && shop.preorderReady && shop.preorderReady > earliest) {
-      earliest = shop.preorderReady
-    }
     let subtotalSen = 0
 
     for (const item of input.items) {
@@ -209,10 +223,6 @@ export class OrderService {
       })
     }
 
-    if (input.pickupDate && input.pickupDate < earliest) {
-      throw new ValidationException({ pickupDate: ['Tarikh paling awal ialah ' + earliest + '.'] })
-    }
-
     const deliveryFeeSen = fulfillmentFeeSen(shop, input.fulfillmentMethod)
     const trackingToken = randomToken()
     const orderNumber = await this.generateOrderNumber()
@@ -226,8 +236,6 @@ export class OrderService {
       customerEmail: input.customerEmail ?? null,
       fulfillmentMethod: input.fulfillmentMethod,
       deliveryAddress: input.deliveryAddress ?? null,
-      pickupDate: input.pickupDate ?? earliest,
-      pickupSlot: input.pickupSlot ?? null,
       deliveryFeeSen,
       subtotalSen,
       totalSen: subtotalSen + deliveryFeeSen,
@@ -259,21 +267,87 @@ export class OrderService {
     const hash = await hashTrackingToken(token)
     const order = await this.orderRepository.findByTrackingTokenHash(hash)
     if (!order) throw new NotFoundException('Order')
-    const items = await this.orderRepository.findItemsByOrderId(order.id)
-    return this.toPublicResource(order, items)
+    return this.publicOrderFor(order)
   }
 
-  async submitPaymentProof(token: string, paymentProofUrl: string): Promise<PublicOrderResource> {
+  async submitPaymentProof(
+    token: string,
+    paymentProofUrl: string,
+    amountSen: number,
+  ): Promise<PublicOrderResource> {
     const hash = await hashTrackingToken(token)
     const order = await this.orderRepository.findByTrackingTokenHash(hash)
     if (!order) throw new NotFoundException('Order')
-    const updated = await this.orderRepository.update(order.id, {
-      paymentProofUrl,
-      paymentStatus: order.paymentStatus === 'unpaid' ? 'pending_review' : order.paymentStatus,
-    })
-    if (!updated) throw new NotFoundException('Order')
+
     const items = await this.orderRepository.findItemsByOrderId(order.id)
-    return this.toPublicResource(updated, items)
+    const outstandingSen = Math.max(0, order.totalSen - order.amountPaidSen)
+    if (!Number.isInteger(amountSen) || amountSen <= 0) {
+      throw new ValidationException({ amountSen: ['Sila masukkan jumlah bayaran yang sah.'] })
+    }
+    if (amountSen > outstandingSen) {
+      throw new ValidationException({
+        amountSen: [`Jumlah bayaran tidak boleh melebihi baki ${this.formatSen(outstandingSen)}.`],
+      })
+    }
+
+    const isPreorder = items.some((item) => item.saleType === 'preorder')
+    if (!isPreorder && amountSen !== outstandingSen) {
+      throw new ValidationException({
+        amountSen: ['Tempahan ready stock mesti dibayar penuh.'],
+      })
+    }
+
+    let kind: OrderPaymentKind = 'full'
+    if (isPreorder) {
+      if (order.amountPaidSen > 0) kind = 'balance'
+      else if (amountSen < outstandingSen) kind = 'deposit'
+    }
+
+    const result = await this.orderRepository.createPaymentForOrder({
+      orderId: order.id,
+      kind,
+      amountSen,
+      proofUrl: paymentProofUrl,
+    })
+
+    if (result.status === 'not_found') throw new NotFoundException('Order')
+    if (result.status === 'exceeds_balance') {
+      throw new ValidationException({
+        amountSen: [`Jumlah bayaran tidak boleh melebihi baki ${this.formatSen(result.outstandingSen)}.`],
+      })
+    }
+    if (result.status === 'unavailable') {
+      const messages = {
+        pending_review: 'Bukti bayaran sebelum ini masih menunggu semakan peniaga.',
+        fully_paid: 'Tempahan ini telah dibayar penuh.',
+        refunded: 'Bayaran untuk tempahan ini telah direfund.',
+        cancelled: 'Tempahan ini telah dibatalkan.',
+      }
+      throw new ValidationException({ payment: [messages[result.reason]] })
+    }
+
+    return this.publicOrderFor(result.order)
+  }
+
+  private async publicOrderFor(order: Order): Promise<PublicOrderResource> {
+    const [items, payments, shop] = await Promise.all([
+      this.orderRepository.findItemsByOrderId(order.id),
+      this.orderRepository.findPaymentsByOrderId(order.id),
+      this.shopRepository.findById(order.shopId),
+    ])
+    const paymentDetails: PublicOrderPaymentDetails | null = shop
+      ? {
+          shopName: shop.name,
+          whatsappPhone: shop.whatsappPhone,
+          bankInfo: shop.bankInfo,
+          duitnowQrUrl: shop.duitnowQrUrl,
+        }
+      : null
+    return this.toPublicResource(order, items, payments, paymentDetails)
+  }
+
+  private formatSen(sen: number): string {
+    return `RM${(sen / 100).toFixed(2)}`
   }
 
   async listForShop(
@@ -281,15 +355,29 @@ export class OrderService {
     filters: OrderListFilters,
   ): Promise<{ data: OrderResource[]; meta: { total: number; page: number; perPage: number } }> {
     const result = await this.orderRepository.listByShop(shopId, filters)
-    const items = await this.orderRepository.findItemsByOrderIds(result.rows.map((row) => row.id))
+    const orderIds = result.rows.map((row) => row.id)
+    const [items, payments] = await Promise.all([
+      this.orderRepository.findItemsByOrderIds(orderIds),
+      this.orderRepository.findPaymentsByOrderIds(orderIds),
+    ])
     const itemsByOrder = new Map<number, OrderItem[]>()
     for (const item of items) {
       const list = itemsByOrder.get(item.orderId) ?? []
       list.push(item)
       itemsByOrder.set(item.orderId, list)
     }
+    const paymentsByOrder = new Map<number, OrderPayment[]>()
+    for (const payment of payments) {
+      const list = paymentsByOrder.get(payment.orderId) ?? []
+      list.push(payment)
+      paymentsByOrder.set(payment.orderId, list)
+    }
     return {
-      data: result.rows.map((row) => this.toResource(row, itemsByOrder.get(row.id) ?? [])),
+      data: result.rows.map((row) => this.toResource(
+        row,
+        itemsByOrder.get(row.id) ?? [],
+        paymentsByOrder.get(row.id) ?? [],
+      )),
       meta: { total: result.total, page: filters.page, perPage: filters.perPage },
     }
   }
@@ -410,8 +498,45 @@ export class OrderService {
   async getForShop(shopId: number, id: number): Promise<OrderResource> {
     const order = await this.orderRepository.findById(id)
     if (!order || order.shopId !== shopId) throw new NotFoundException('Order')
-    const items = await this.orderRepository.findItemsByOrderId(order.id)
-    return this.toResource(order, items)
+    const [items, payments] = await Promise.all([
+      this.orderRepository.findItemsByOrderId(order.id),
+      this.orderRepository.findPaymentsByOrderId(order.id),
+    ])
+    return this.toResource(order, items, payments)
+  }
+
+  async reviewPaymentForShop(
+    shopId: number,
+    orderId: number,
+    paymentId: number,
+    status: 'approved' | 'rejected',
+    rejectionReason: string | null,
+  ): Promise<OrderResource> {
+    const result = await this.orderRepository.reviewPaymentForShop(shopId, orderId, paymentId, {
+      status,
+      rejectionReason: status === 'rejected' ? rejectionReason : null,
+    })
+
+    if (result.status === 'not_found') throw new NotFoundException('Payment')
+    if (result.status === 'refunded') {
+      throw new ValidationException({ payment: ['Bayaran untuk tempahan ini telah direfund.'] })
+    }
+    if (result.status === 'invalid_amount') {
+      throw new ValidationException({
+        payment: ['Jumlah bayaran sedia ada tidak sepadan dengan resit yang diluluskan.'],
+      })
+    }
+    if (result.status === 'exceeds_balance') {
+      throw new ValidationException({
+        payment: [`Jumlah resit melebihi baki ${this.formatSen(result.outstandingSen)}.`],
+      })
+    }
+
+    const [items, payments] = await Promise.all([
+      this.orderRepository.findItemsByOrderId(orderId),
+      this.orderRepository.findPaymentsByOrderId(orderId),
+    ])
+    return this.toResource(result.order, items, payments)
   }
 
   async updateForShop(shopId: number, id: number, data: UpdateOrderInput): Promise<OrderResource> {
@@ -447,14 +572,14 @@ export class OrderService {
       paymentProofUrl: data.paymentProofUrl ?? existing.paymentProofUrl,
     })
     if (!updated) throw new NotFoundException('Order')
-    const items = await this.orderRepository.findItemsByOrderId(updated.id)
-    return this.toResource(updated, items)
+    const [items, payments] = await Promise.all([
+      this.orderRepository.findItemsByOrderId(updated.id),
+      this.orderRepository.findPaymentsByOrderId(updated.id),
+    ])
+    return this.toResource(updated, items, payments)
   }
 
   private assertFulfillmentDetails(input: CreateOrderInput): void {
-    if (input.fulfillmentMethod === 'pickup' && !input.pickupDate) {
-      throw new ValidationException({ pickupDate: ['Please choose a pickup date.'] })
-    }
     if (input.fulfillmentMethod !== 'pickup' && !input.deliveryAddress) {
       throw new ValidationException({ deliveryAddress: ['Please enter the delivery address.'] })
     }

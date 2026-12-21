@@ -127,6 +127,32 @@ export type OrderItemResource = {
   lineTotalSen: number
 }
 
+export type OrderPaymentKind = 'deposit' | 'balance' | 'full'
+export type OrderPaymentStatus = 'pending_review' | 'approved' | 'rejected'
+
+export const ORDER_PAYMENT_KIND_LABELS: Record<OrderPaymentKind, string> = {
+  deposit: 'Deposit',
+  balance: 'Baki bayaran',
+  full: 'Bayaran penuh',
+}
+
+export const ORDER_PAYMENT_STATUS_LABELS: Record<OrderPaymentStatus, string> = {
+  pending_review: 'Menunggu semakan',
+  approved: 'Diluluskan',
+  rejected: 'Ditolak',
+}
+
+export type OrderPaymentResource = {
+  id: number
+  kind: OrderPaymentKind
+  amountSen: number
+  proofUrl: string
+  status: OrderPaymentStatus
+  rejectionReason: string | null
+  reviewedAt: string | null
+  createdAt: string
+}
+
 export type OrderResource = {
   id: number
   shopId: number
@@ -136,8 +162,6 @@ export type OrderResource = {
   customerEmail: string | null
   fulfillmentMethod: FulfillmentMethod
   deliveryAddress: string | null
-  pickupDate: string | null
-  pickupSlot: string | null
   deliveryFeeSen: number
   subtotalSen: number
   totalSen: number
@@ -149,11 +173,24 @@ export type OrderResource = {
   paymentProofUrl: string | null
   notes: string | null
   items: OrderItemResource[]
+  payments: OrderPaymentResource[]
   createdAt: string
   updatedAt: string
 }
 
-export type PublicOrderResource = Omit<OrderResource, 'shopId' | 'notes' | 'source' | 'customerEmail'>
+export type PublicOrderPaymentDetails = {
+  shopName: string
+  whatsappPhone: string | null
+  bankInfo: string | null
+  duitnowQrUrl: string | null
+}
+
+export type PublicOrderResource = Omit<
+  OrderResource,
+  'shopId' | 'notes' | 'source' | 'customerEmail'
+> & {
+  paymentDetails: PublicOrderPaymentDetails | null
+}
 
 export type CreateOrderBody = {
   customerName: string
@@ -161,8 +198,6 @@ export type CreateOrderBody = {
   customerEmail?: string | null
   fulfillmentMethod: FulfillmentMethod
   deliveryAddress?: string | null
-  pickupDate?: string | null
-  pickupSlot?: string | null
   paymentMethod: PaymentMethod
   notes?: string | null
   items: { productId: number; quantity: number }[]
@@ -233,6 +268,16 @@ export type SubscriptionPlanResource = {
   updatedAt: string
 }
 
+export type LicenseOrderKind = 'paid' | 'free'
+
+export type LicenseOrderSummary = {
+  kind: LicenseOrderKind
+  orderNumber: string | null
+  orderAmountMinor: number
+  orderPaymentMethod: string
+  claimedAt: string | null
+}
+
 export type MerchantSubscriptionResource = {
   id: number
   shopId: number
@@ -241,6 +286,7 @@ export type MerchantSubscriptionResource = {
   status: 'trial' | 'active' | 'expired' | 'suspended' | 'cancelled'
   startsAt: string
   endsAt: string | null
+  license?: LicenseOrderSummary | null
   createdAt: string
   updatedAt: string
 }
@@ -513,10 +559,10 @@ export const api = {
     return request<PublicOrderResource>(`/api/public/orders/track/${encodeURIComponent(token)}`)
   },
 
-  submitPaymentProof(token: string, paymentProofUrl: string) {
+  submitPaymentProof(token: string, paymentProofUrl: string, amountSen: number) {
     return request<PublicOrderResource>(`/api/public/orders/track/${encodeURIComponent(token)}/payment-proof`, {
       method: 'POST',
-      ...json({ paymentProofUrl }),
+      ...json({ paymentProofUrl, amountSen }),
     })
   },
 
@@ -569,6 +615,17 @@ export const api = {
     },
   ) {
     return request<OrderResource>(`/api/merchant/orders/${id}`, { method: 'PATCH', ...json(data) })
+  },
+
+  reviewOrderPayment(
+    orderId: number,
+    paymentId: number,
+    data: { status: 'approved' | 'rejected'; rejectionReason?: string | null },
+  ) {
+    return request<OrderResource>(`/api/merchant/orders/${orderId}/payments/${paymentId}`, {
+      method: 'PATCH',
+      ...json(data),
+    })
   },
 
   // Merchant: dashboard / subscription

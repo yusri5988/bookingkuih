@@ -3,6 +3,8 @@ import type {
   SubscriptionRepositoryContract,
   UpsertSubscriptionData,
 } from '@/app/Repositories/SubscriptionRepository'
+import type { ProductLicenseRepositoryContract } from '@/app/Repositories/ProductLicenseRepository'
+import { toLicenseOrderSummary } from '@/app/Models/ProductLicense'
 import { NotFoundException } from '@/app/Exceptions/NotFoundException'
 import type {
   MerchantSubscription,
@@ -14,7 +16,10 @@ import type {
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export class SubscriptionService {
-  constructor(private subscriptionRepository: SubscriptionRepositoryContract) {}
+  constructor(
+    private subscriptionRepository: SubscriptionRepositoryContract,
+    private productLicenseRepository?: ProductLicenseRepositoryContract,
+  ) {}
 
   toPlanResource(plan: SubscriptionPlan): SubscriptionPlanResource {
     return {
@@ -31,9 +36,13 @@ export class SubscriptionService {
 
   async toSubscriptionResource(
     subscription: MerchantSubscription,
+    ownerUserId?: number,
   ): Promise<MerchantSubscriptionResource> {
     const plan = subscription.planId !== null
       ? await this.subscriptionRepository.findPlanById(subscription.planId)
+      : undefined
+    const license = ownerUserId !== undefined && this.productLicenseRepository
+      ? await this.productLicenseRepository.findClaimedByUserId(ownerUserId)
       : undefined
     return {
       id: subscription.id,
@@ -43,6 +52,7 @@ export class SubscriptionService {
       status: subscription.status,
       startsAt: subscription.startsAt.toISOString(),
       endsAt: subscription.endsAt?.toISOString() ?? null,
+      license: license ? toLicenseOrderSummary(license) : null,
       createdAt: subscription.createdAt.toISOString(),
       updatedAt: subscription.updatedAt.toISOString(),
     }
@@ -71,10 +81,10 @@ export class SubscriptionService {
     if (!deleted) throw new NotFoundException('Subscription plan')
   }
 
-  async getForShop(shopId: number): Promise<MerchantSubscriptionResource | null> {
+  async getForShop(shopId: number, ownerUserId?: number): Promise<MerchantSubscriptionResource | null> {
     const subscription = await this.subscriptionRepository.findByShopId(shopId)
     if (!subscription) return null
-    return this.toSubscriptionResource(subscription)
+    return this.toSubscriptionResource(subscription, ownerUserId)
   }
 
   async assignPlanToShop(shopId: number, planId: number): Promise<MerchantSubscriptionResource> {

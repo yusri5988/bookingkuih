@@ -13,8 +13,6 @@ export const createOrderRequest = requestValidator('json', z.object({
   customerEmail: z.string().email().nullable().optional(),
   fulfillmentMethod: z.enum(['pickup', 'cod', 'courier']),
   deliveryAddress: z.string().max(500).nullable().optional(),
-  pickupDate: z.iso.date().nullable().optional(),
-  pickupSlot: z.string().max(60).nullable().optional(),
   paymentMethod: paymentMethodSchema,
   notes: z.string().max(1000).nullable().optional(),
   items: z.array(z.object({
@@ -46,6 +44,19 @@ export const orderIdParamRequest = requestValidator('param', z.object({
   id: z.coerce.number().int().positive(),
 }))
 
+export const orderPaymentParamsRequest = requestValidator('param', z.object({
+  id: z.coerce.number().int().positive(),
+  paymentId: z.coerce.number().int().positive(),
+}))
+
+export const reviewOrderPaymentRequest = requestValidator('json', z.object({
+  status: z.enum(['approved', 'rejected']),
+  rejectionReason: z.string().trim().max(500).nullable().optional(),
+}).refine(
+  (value) => value.status !== 'rejected' || Boolean(value.rejectionReason?.trim()),
+  { message: 'Sila nyatakan sebab resit ditolak.', path: ['rejectionReason'] },
+))
+
 export const trackingTokenParamRequest = requestValidator('param', z.object({
   token: z.string().min(10).max(200),
 }))
@@ -55,4 +66,5 @@ export const submitPaymentProofRequest = requestValidator('json', z.object({
     (value) => value.startsWith('/') || value.startsWith('https://'),
     { message: 'Invalid payment proof URL.' },
   ),
+  amountSen: z.number().int().positive().max(100_000_000),
 }))

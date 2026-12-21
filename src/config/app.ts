@@ -9,7 +9,7 @@ export const authConfig = {
 
 export const emailConfig = {
   passwordResetFrom: {
-    email: 'noreply@thebrainlogic.com',
+    email: 'noreply@bookingkuih.app',
     name: 'BookingKuih',
   },
 } as const

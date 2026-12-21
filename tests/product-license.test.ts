@@ -76,6 +76,7 @@ function repositoryStub(overrides: Partial<ProductLicenseRepositoryContract> = {
       return 'stored'
     },
     findUnclaimedByCode: async () => undefined,
+    findClaimedByUserId: async () => undefined,
     registerWithLicense: async (input) => {
       registrations.push(input)
       return { kind: 'invalid_code' }

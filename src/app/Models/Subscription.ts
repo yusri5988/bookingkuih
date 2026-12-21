@@ -1,4 +1,5 @@
 import type { MerchantSubscriptionRow, SubscriptionPlanRow } from '@/database/schema'
+import type { LicenseOrderSummary } from '@/app/Models/ProductLicense'
 
 export type SubscriptionPlan = SubscriptionPlanRow
 export type MerchantSubscription = MerchantSubscriptionRow
@@ -22,6 +23,8 @@ export type MerchantSubscriptionResource = {
   status: MerchantSubscription['status']
   startsAt: string
   endsAt: string | null
+  /** Populated when the shop owner activated via a TheBrainlogic license code. */
+  license?: LicenseOrderSummary | null
   createdAt: string
   updatedAt: string
 }

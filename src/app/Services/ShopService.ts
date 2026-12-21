@@ -8,6 +8,29 @@ import { preorderOpen } from '@/helpers/sales'
 
 export const DEFAULT_PAYMENT_METHODS = ['manual_transfer', 'duitnow_qr', 'pay_at_pickup']
 export const TRIAL_DAYS = 14
+export const RESERVED_SHOP_SLUGS = new Set([
+  'api',
+  'assets',
+  'health',
+  'login',
+  'register',
+  'forgot-password',
+  'reset-password',
+  'dashboard',
+  'profile',
+  'merchant',
+  'admin',
+  'track',
+  's',
+  'www',
+  'robots',
+  'sitemap',
+  'favicon',
+])
+
+export function isReservedShopSlug(slug: string): boolean {
+  return RESERVED_SHOP_SLUGS.has(slug.toLowerCase())
+}
 
 export function slugify(value: string): string {
   const slug = value
@@ -70,8 +93,8 @@ export class ShopService {
     if (existing) return existing
 
     const baseSlug = slugify(owner.name)
-    let slug = baseSlug
-    for (let attempt = 0; attempt < 5 && (await this.shopRepository.slugExists(slug)); attempt++) {
+    let slug = isReservedShopSlug(baseSlug) ? `${baseSlug}-kedai` : baseSlug
+    for (let attempt = 0; attempt < 5 && (isReservedShopSlug(slug) || (await this.shopRepository.slugExists(slug))); attempt++) {
       slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`
     }
 
@@ -97,6 +120,9 @@ export class ShopService {
 
   async updateMine(owner: { id: number; name: string }, data: UpdateShopData): Promise<ShopResource> {
     const shop = await this.getMine(owner)
+    if (data.slug && isReservedShopSlug(data.slug)) {
+      throw new ValidationException({ slug: ['This shop link is reserved. Please choose another link.'] })
+    }
     if (data.slug && data.slug !== shop.slug && (await this.shopRepository.slugExists(data.slug, shop.id))) {
       throw new ValidationException({ slug: ['This shop link is already taken.'] })
     }

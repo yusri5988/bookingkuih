@@ -4,6 +4,7 @@ import { AppLayout } from '../../components/AppLayout'
 import {
   api,
   formatDate,
+  formatRM,
   type AdminMerchantResource,
   type MerchantSubscriptionResource,
   type SubscriptionPlanResource,
@@ -400,14 +401,29 @@ function MerchantsContent() {
                         {sub ? (
                           <>
                             <div className="adm-m-sub-row">
-                              <strong className="adm-m-plan">{sub.planName ?? 'Percubaan'}</strong>
+                              <strong className="adm-m-plan">
+                                {sub.planName ?? (sub.license ? 'Lesen TheBrainlogic' : 'Percubaan')}
+                              </strong>
                               <span className={`apple-badge adm-pill ${SUB_STATUS_BADGE[sub.status]}`}>
                                 {SUB_STATUS_LABELS[sub.status]}
                               </span>
+                              {sub.license ? (
+                                <span className={`apple-badge adm-pill ${sub.license.kind === 'paid' ? 'apple-badge-green' : 'bk-badge-orange'}`}>
+                                  {sub.license.kind === 'paid'
+                                    ? `Berbayar · ${formatRM(sub.license.orderAmountMinor)}`
+                                    : 'Percuma (RM0)'}
+                                </span>
+                              ) : null}
                             </div>
                             <p className="adm-m-dates">
                               Mula {formatDate(sub.startsAt)} · {sub.endsAt ? `Tamat ${formatDate(sub.endsAt)}` : 'Tiada had tempoh'}
                             </p>
+                            {sub.license ? (
+                              <p className="adm-m-dates">
+                                Kaedah: {sub.license.orderPaymentMethod}
+                                {sub.license.orderNumber ? ` · Pesanan ${sub.license.orderNumber}` : ''}
+                              </p>
+                            ) : null}
                           </>
                         ) : (
                           <p className="adm-m-empty-sub">Tiada langganan aktif</p>

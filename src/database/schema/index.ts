@@ -121,8 +121,6 @@ export const orders = pgTable(
     customerEmail: text('customer_email'),
     fulfillmentMethod: text('fulfillment_method', { enum: ['pickup', 'cod', 'courier'] }).notNull(),
     deliveryAddress: text('delivery_address'),
-    pickupDate: date('pickup_date', { mode: 'string' }),
-    pickupSlot: text('pickup_slot'),
     deliveryFeeSen: integer('delivery_fee_sen').notNull().default(0),
     subtotalSen: integer('subtotal_sen').notNull(),
     totalSen: integer('total_sen').notNull(),
@@ -149,6 +147,34 @@ export const orders = pgTable(
   (table) => [
     index('orders_shop_created_idx').on(table.shopId, table.createdAt),
     index('orders_shop_phone_idx').on(table.shopId, table.customerPhone),
+  ],
+)
+
+/**
+ * Payment attempts/receipts for an order. Pre-order customers may pay a
+ * deposit first and the balance later; each receipt is kept as its own row.
+ */
+export const orderPayments = pgTable(
+  'order_payments',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['deposit', 'balance', 'full'] }).notNull(),
+    amountSen: integer('amount_sen').notNull(),
+    proofUrl: text('proof_url').notNull(),
+    status: text('status', { enum: ['pending_review', 'approved', 'rejected'] })
+      .notNull()
+      .default('pending_review'),
+    rejectionReason: text('rejection_reason'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('order_payments_order_id_idx').on(table.orderId),
+    index('order_payments_order_status_idx').on(table.orderId, table.status),
   ],
 )
 
@@ -279,6 +305,8 @@ export type NewAuthSessionRow = typeof authSessions.$inferInsert
 export type ShopRow = typeof shops.$inferSelect
 export type ProductRow = typeof products.$inferSelect
 export type OrderRow = typeof orders.$inferSelect
+export type OrderPaymentRow = typeof orderPayments.$inferSelect
+export type NewOrderPaymentRow = typeof orderPayments.$inferInsert
 export type OrderItemRow = typeof orderItems.$inferSelect
 export type SubscriptionPlanRow = typeof subscriptionPlans.$inferSelect
 export type MerchantSubscriptionRow = typeof merchantSubscriptions.$inferSelect
