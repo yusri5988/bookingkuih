@@ -1,0 +1,1 @@
+ALTER TABLE "shops" ADD COLUMN "payment_installments" jsonb DEFAULT '[100]' NOT NULL;

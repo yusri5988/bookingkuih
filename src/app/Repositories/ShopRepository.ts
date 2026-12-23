@@ -24,6 +24,7 @@ export type CreateShopData = {
   deliveryFeeSen?: number
   postageFeeSen?: number
   paymentMethods: string[]
+  paymentInstallments?: number[]
 }
 
 export type UpdateShopData = Partial<Omit<CreateShopData, 'ownerUserId'>>

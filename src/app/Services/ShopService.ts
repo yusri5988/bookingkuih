@@ -4,6 +4,11 @@ import { DuplicateShopSlugError } from '@/app/Exceptions/DuplicateShopSlugError'
 import { NotFoundException } from '@/app/Exceptions/NotFoundException'
 import { ValidationException } from '@/app/Exceptions/ValidationException'
 import type { PublicShopResource, Shop, ShopResource } from '@/app/Models/Shop'
+import {
+  DEFAULT_PAYMENT_INSTALLMENTS,
+  isValidPaymentInstallments,
+  normalizePaymentInstallments,
+} from '@/helpers/payments'
 import { preorderOpen } from '@/helpers/sales'
 
 export const DEFAULT_PAYMENT_METHODS = ['manual_transfer', 'duitnow_qr', 'pay_at_pickup']
@@ -70,6 +75,7 @@ export class ShopService {
       deliveryFeeSen: shop.deliveryFeeSen,
       postageFeeSen: shop.postageFeeSen,
       paymentMethods: shop.paymentMethods,
+      paymentInstallments: normalizePaymentInstallments(shop.paymentInstallments),
       createdAt: shop.createdAt.toISOString(),
       updatedAt: shop.updatedAt.toISOString(),
     }
@@ -103,6 +109,7 @@ export class ShopService {
       name: owner.name,
       slug,
       paymentMethods: [...DEFAULT_PAYMENT_METHODS],
+      paymentInstallments: [...DEFAULT_PAYMENT_INSTALLMENTS],
     })
 
     if (this.subscriptionRepository) {
@@ -125,6 +132,9 @@ export class ShopService {
     }
     if (data.slug && data.slug !== shop.slug && (await this.shopRepository.slugExists(data.slug, shop.id))) {
       throw new ValidationException({ slug: ['This shop link is already taken.'] })
+    }
+    if (data.paymentInstallments !== undefined && !isValidPaymentInstallments(data.paymentInstallments)) {
+      throw new ValidationException({ paymentInstallments: ['Jumlah peratus bayaran mesti tepat 100%.'] })
     }
 
     const saleType = data.saleType ?? shop.saleType

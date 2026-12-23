@@ -1,4 +1,9 @@
 import { FULFILLMENT_LABELS, fulfillmentFeeSen, productSupportsFulfillment } from '@/helpers/fulfillment'
+import {
+  buildPaymentOptions,
+  effectiveInstallmentPercentages,
+  normalizePaymentInstallments,
+} from '@/helpers/payments'
 import { preorderOpen, productOpenForOrder } from '@/helpers/sales'
 import type {
   ProductCheck,
@@ -263,23 +268,36 @@ export class OrderService {
     }
   }
 
-  async getByTrackingToken(token: string): Promise<PublicOrderResource> {
-    const hash = await hashTrackingToken(token)
-    const order = await this.orderRepository.findByTrackingTokenHash(hash)
+  /**
+   * Resolves the order behind a tracking link: the order number shown to the
+   * customer (BK-…) or a legacy tracking token.
+   */
+  private async findOrderByIdentifier(identifier: string) {
+    const orderNumber = identifier.trim().toUpperCase()
+    if (orderNumber.startsWith('BK-')) {
+      return this.orderRepository.findByOrderNumber(orderNumber)
+    }
+    return this.orderRepository.findByTrackingTokenHash(await hashTrackingToken(identifier))
+  }
+
+  async getByTrackingIdentifier(identifier: string): Promise<PublicOrderResource> {
+    const order = await this.findOrderByIdentifier(identifier)
     if (!order) throw new NotFoundException('Order')
     return this.publicOrderFor(order)
   }
 
   async submitPaymentProof(
-    token: string,
+    identifier: string,
     paymentProofUrl: string,
     amountSen: number,
   ): Promise<PublicOrderResource> {
-    const hash = await hashTrackingToken(token)
-    const order = await this.orderRepository.findByTrackingTokenHash(hash)
+    const order = await this.findOrderByIdentifier(identifier)
     if (!order) throw new NotFoundException('Order')
 
-    const items = await this.orderRepository.findItemsByOrderId(order.id)
+    const [items, shop] = await Promise.all([
+      this.orderRepository.findItemsByOrderId(order.id),
+      this.shopRepository.findById(order.shopId),
+    ])
     const outstandingSen = Math.max(0, order.totalSen - order.amountPaidSen)
     if (!Number.isInteger(amountSen) || amountSen <= 0) {
       throw new ValidationException({ amountSen: ['Sila masukkan jumlah bayaran yang sah.'] })
@@ -291,14 +309,28 @@ export class OrderService {
     }
 
     const isPreorder = items.some((item) => item.saleType === 'preorder')
-    if (!isPreorder && amountSen !== outstandingSen) {
+    const schedule = effectiveInstallmentPercentages(isPreorder, shop?.paymentInstallments)
+    const allowedOptions = buildPaymentOptions(order.totalSen, order.amountPaidSen, schedule)
+    const matchedOption = allowedOptions.find((option) => option.amountSen === amountSen)
+
+    if (!matchedOption) {
+      if (!isPreorder || schedule.length === 1) {
+        throw new ValidationException({
+          amountSen: [
+            !isPreorder
+              ? 'Tempahan ready stock mesti dibayar penuh.'
+              : `Tempahan ini memerlukan bayaran penuh ${this.formatSen(outstandingSen)}.`,
+          ],
+        })
+      }
+      const allowedList = allowedOptions.map((option) => this.formatSen(option.amountSen)).join(', ')
       throw new ValidationException({
-        amountSen: ['Tempahan ready stock mesti dibayar penuh.'],
+        amountSen: [`Sila pilih jumlah mengikut jadual bayaran kedai: ${allowedList}.`],
       })
     }
 
     let kind: OrderPaymentKind = 'full'
-    if (isPreorder) {
+    if (isPreorder && schedule.length > 1) {
       if (order.amountPaidSen > 0) kind = 'balance'
       else if (amountSen < outstandingSen) kind = 'deposit'
     }
@@ -341,6 +373,7 @@ export class OrderService {
           whatsappPhone: shop.whatsappPhone,
           bankInfo: shop.bankInfo,
           duitnowQrUrl: shop.duitnowQrUrl,
+          paymentInstallments: normalizePaymentInstallments(shop.paymentInstallments),
         }
       : null
     return this.toPublicResource(order, items, payments, paymentDetails)

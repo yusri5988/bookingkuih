@@ -2,10 +2,17 @@ import { useEffect, useState, type FormEvent } from 'react'
 import village from '../../assets/images/malam-syawal.svg'
 import { AppLayout } from '../../components/AppLayout'
 import {
+  DEFAULT_PAYMENT_INSTALLMENTS,
+  MAX_PAYMENT_INSTALLMENTS,
   PAYMENT_METHOD_LABELS,
   api,
+  buildInstallmentSchedule,
+  formatRM,
+  isValidPaymentInstallments,
+  normalizePaymentInstallments,
   rmInputValue,
   senFromRMInput,
+  splitInstallmentsEvenly,
   type PaymentMethod,
   type SaleType,
   type ShopResource,
@@ -46,6 +53,7 @@ type ShopFormState = {
   deliveryFee: string
   postageFee: string
   paymentMethods: string[]
+  paymentInstallments: string[]
 }
 
 const INITIAL_FORM: ShopFormState = {
@@ -65,6 +73,25 @@ const INITIAL_FORM: ShopFormState = {
   deliveryFee: '',
   postageFee: '',
   paymentMethods: [],
+  paymentInstallments: DEFAULT_PAYMENT_INSTALLMENTS.map(String),
+}
+
+function parseInstallmentInputs(values: string[]): number[] | null {
+  if (values.length < 1 || values.length > MAX_PAYMENT_INSTALLMENTS) return null
+  const parsed: number[] = []
+  for (const raw of values) {
+    const trimmed = raw.trim()
+    if (!/^\d+$/.test(trimmed)) return null
+    parsed.push(Number(trimmed))
+  }
+  return isValidPaymentInstallments(parsed) ? parsed : null
+}
+
+function installmentInputSum(values: string[]): number {
+  return values.reduce((sum, raw) => {
+    const trimmed = raw.trim()
+    return /^\d+$/.test(trimmed) ? sum + Number(trimmed) : sum
+  }, 0)
 }
 
 function formFromShop(data: ShopResource): ShopFormState {
@@ -85,6 +112,7 @@ function formFromShop(data: ShopResource): ShopFormState {
     deliveryFee: rmInputValue(data.deliveryFeeSen),
     postageFee: rmInputValue(data.postageFeeSen),
     paymentMethods: data.paymentMethods,
+    paymentInstallments: normalizePaymentInstallments(data.paymentInstallments).map(String),
   }
 }
 
@@ -106,7 +134,9 @@ function formsEqual(a: ShopFormState, b: ShopFormState): boolean {
     a.deliveryFee === b.deliveryFee &&
     a.postageFee === b.postageFee &&
     a.paymentMethods.length === b.paymentMethods.length &&
-    a.paymentMethods.every((m, idx) => m === b.paymentMethods[idx])
+    a.paymentMethods.every((m, idx) => m === b.paymentMethods[idx]) &&
+    a.paymentInstallments.length === b.paymentInstallments.length &&
+    a.paymentInstallments.every((p, idx) => p === b.paymentInstallments[idx])
   )
 }
 
@@ -219,6 +249,12 @@ function ShopForm() {
       return
     }
 
+    const parsedInstallments = parseInstallmentInputs(form.paymentInstallments)
+    if (!parsedInstallments) {
+      setError('Setiap peratus bayaran mesti nombor bulat antara 1 hingga 100 dan jumlah keseluruhan mesti tepat 100%.')
+      return
+    }
+
     const isPreorder = form.saleType === 'preorder'
     setSaving(true)
     try {
@@ -239,6 +275,7 @@ function ShopForm() {
         deliveryFeeSen,
         postageFeeSen,
         paymentMethods: form.paymentMethods,
+        paymentInstallments: parsedInstallments,
       })
       setShop(updated)
       setForm(formFromShop(updated))
@@ -657,6 +694,99 @@ function ShopForm() {
                   })}
                 </div>
               </fieldset>
+
+              {(() => {
+                const parsedSchedule = parseInstallmentInputs(form.paymentInstallments)
+                const totalPercent = installmentInputSum(form.paymentInstallments)
+                const isValidSchedule = parsedSchedule !== null
+                const sampleSteps = parsedSchedule ? buildInstallmentSchedule(10000, 0, parsedSchedule) : []
+                return (
+                  <div className="mk-installments">
+                    <div className="mk-installments-head">
+                      <div>
+                        <label className="apple-label" htmlFor="shop-installment-count">Jadual bayaran pelanggan</label>
+                        <small className="mk-field-hint">
+                          {form.saleType === 'readystock'
+                            ? 'Mod Ready Stock sentiasa bayaran penuh (100%). Tetapan ini aktif apabila mod Pre-Order dipilih.'
+                            : 'Tetapkan bilangan kali bayaran dan peratus bagi setiap bayaran (jumlah mesti 100%).'}
+                        </small>
+                      </div>
+                      <select
+                        id="shop-installment-count"
+                        className="apple-input mk-installment-select"
+                        value={form.paymentInstallments.length}
+                        onChange={(e) => {
+                          const count = Number(e.target.value)
+                          updateField('paymentInstallments', splitInstallmentsEvenly(count).map(String))
+                        }}
+                      >
+                        {Array.from({ length: MAX_PAYMENT_INSTALLMENTS }, (_, idx) => {
+                          const count = idx + 1
+                          return (
+                            <option key={count} value={count}>
+                              {count === 1 ? '1 kali (Penuh 100%)' : `${count} kali bayaran`}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="mk-installment-grid">
+                      {form.paymentInstallments.map((value, index) => (
+                        <div className="mk-installment-item" key={index}>
+                          <label className="apple-label" htmlFor={`shop-inst-${index}`}>
+                            {`Bayaran ${index + 1}`}
+                          </label>
+                          <div className="mk-input-addon">
+                            <input
+                              id={`shop-inst-${index}`}
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={100}
+                              step={1}
+                              className="apple-input"
+                              value={value}
+                              onChange={(e) => {
+                                const next = [...form.paymentInstallments]
+                                next[index] = e.target.value
+                                updateField('paymentInstallments', next)
+                              }}
+                              required
+                            />
+                            <span>%</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mk-installments-footer">
+                      <span className={`mk-installment-total ${isValidSchedule ? 'is-ok' : 'is-error'}`}>
+                        {`Jumlah: ${totalPercent}%${isValidSchedule ? ' ✓' : ' (mesti 100%)'}`}
+                      </span>
+                      {form.paymentInstallments.length > 1 ? (
+                        <button
+                          type="button"
+                          className="mk-inline-clear"
+                          onClick={() => updateField(
+                            'paymentInstallments',
+                            splitInstallmentsEvenly(form.paymentInstallments.length).map(String),
+                          )}
+                        >
+                          Bahagi sama rata
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {isValidSchedule && sampleSteps.length > 1 ? (
+                      <p className="mk-installment-preview">
+                        {'Contoh pesanan RM100.00: '}
+                        {sampleSteps.map((step) => `Bayaran ${step.number} ${formatRM(step.amountSen)}`).join(' · ')}
+                      </p>
+                    ) : null}
+                  </div>
+                )
+              })()}
             </section>
           </div>
         </div>

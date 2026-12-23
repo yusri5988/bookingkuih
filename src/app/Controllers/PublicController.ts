@@ -26,7 +26,7 @@ const createOrder = factory.createHandlers(slugParamRequest, createOrderRequest,
 
 const trackOrder = factory.createHandlers(trackingTokenParamRequest, async (c) => {
   const { token } = c.req.valid('param')
-  return withData(await orderServiceFrom(c.var.db!).getByTrackingToken(token))
+  return withData(await orderServiceFrom(c.var.db!).getByTrackingIdentifier(token))
 })
 
 const submitPaymentProof = factory.createHandlers(trackingTokenParamRequest, submitPaymentProofRequest, async (c) => {

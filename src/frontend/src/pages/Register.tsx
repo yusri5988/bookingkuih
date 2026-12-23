@@ -315,9 +315,7 @@ export default function Register({ requireLicense = false }: { requireLicense?: 
                 )}
               </button>
               <p className="bk-login-register">Sudah ada akaun? <Link to="/login">Log masuk</Link></p>
-              {requireLicense ? (
-                <p className="bk-login-register">Tiada kod lesen? <Link to="/register">Daftar akaun percuma</Link></p>
-              ) : (
+              {!requireLicense && (
                 <p className="bk-login-register">Ada kod lesen TheBrainlogic? <Link to="/register/license">Daftar dengan kod lesen</Link></p>
               )}
             </form>

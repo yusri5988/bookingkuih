@@ -1052,6 +1052,328 @@ body:has(.merchant dialog[open]) { overflow: hidden; }
 .mk-pay-panel .apple-input,
 .mk-pay-panel .mk-upload { background: #fff; }
 
+.mk-installments {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft, #e5ece7);
+  display: grid;
+  gap: 12px;
+}
+.mk-installments-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mk-installments-head > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.mk-installment-select {
+  flex: 0 0 190px;
+  width: 190px;
+}
+.mk-installment-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 10px;
+}
+.mk-installment-item {
+  display: grid;
+  gap: 5px;
+}
+.mk-installment-item .apple-label {
+  font-size: 12px;
+  margin-bottom: 0;
+}
+.mk-installment-item .mk-input-addon > span {
+  border-right: 0;
+  border-left: 1px solid var(--line);
+}
+.mk-installments-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mk-installment-total {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.mk-installment-total.is-ok {
+  background: #eaf5ef;
+  color: #0a5c46;
+}
+.mk-installment-total.is-error {
+  background: #fef3f2;
+  color: #b42318;
+}
+.mk-installment-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f5f7f5;
+  border: 1px solid var(--line-soft, #e5ece7);
+  font-size: 12.5px;
+  color: #3d544c;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   Merchant Payment Tracking (/merchant/payments)
+   -------------------------------------------------------------------------- */
+.mk-paytrack {
+  display: grid;
+  gap: 16px;
+}
+.mk-paytrack-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.mk-paytrack-stat {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  margin-bottom: 0;
+}
+.mk-paytrack-stat strong {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--ink, #1d1d1f);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.mk-paytrack-stat small {
+  font-size: 12px;
+  color: var(--muted, #6e6e73);
+}
+.mk-paytrack-stat.is-paid strong {
+  color: var(--green, #0a5c46);
+}
+.mk-paytrack-stat.is-due strong {
+  color: #9a5b13;
+}
+.mk-paytrack-stat.is-pending {
+  border-color: #c8b6ee;
+  background: #f6f3fd;
+}
+.mk-paytrack-stat.is-pending strong {
+  color: #5b32a8;
+}
+.mk-paytrack-tabs {
+  flex-wrap: wrap;
+}
+.mk-paytrack-list {
+  display: grid;
+  gap: 14px;
+}
+.mk-paytrack-card {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 0;
+}
+.mk-paytrack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mk-paytrack-id {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.mk-paytrack-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mk-paytrack-title-row h2 {
+  font-size: 17px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.mk-paytrack-id p {
+  font-size: 13.5px;
+  color: var(--ink, #1d1d1f);
+}
+.mk-paytrack-id small {
+  font-size: 12px;
+  color: var(--muted, #6e6e73);
+}
+.mk-paytrack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.mk-paytrack-progress-wrap {
+  display: grid;
+  gap: 6px;
+}
+.mk-paytrack-money {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.mk-paytrack-money .is-due {
+  color: #9a5b13;
+}
+.mk-paytrack-money .is-paid {
+  color: var(--green, #0a5c46);
+}
+.mk-paytrack-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #e9eeea;
+  overflow: hidden;
+}
+.mk-paytrack-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--green, #0a5c46);
+}
+.mk-paytrack-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mk-paytrack-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #d6dcd3);
+  background: #f7f9f7;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.mk-paytrack-step span {
+  color: var(--muted, #5d7068);
+  font-weight: 600;
+}
+.mk-paytrack-step.is-paid {
+  background: var(--pale, #eaf5ef);
+  border-color: #9fc4b0;
+}
+.mk-paytrack-step.is-paid span,
+.mk-paytrack-step.is-paid strong {
+  color: var(--green, #0a5c46);
+}
+.mk-paytrack-manual {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f6f8f6;
+  border: 1px solid var(--line, #d6dcd3);
+}
+.mk-paytrack-manual-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13.5px;
+}
+.mk-paytrack-manual-modes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.mk-paytrack-receipts {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft, #e5ece7);
+}
+.mk-paytrack-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #dde3de);
+  background: #fafcfa;
+}
+.mk-paytrack-receipt-main {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.mk-paytrack-receipt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.mk-paytrack-receipt-amt {
+  font-weight: 700;
+  color: var(--ink, #1d1d1f);
+  font-variant-numeric: tabular-nums;
+}
+.mk-paytrack-receipt-main small {
+  font-size: 12px;
+  color: var(--muted, #6e6e73);
+}
+.mk-paytrack-reject-reason {
+  font-size: 12.5px;
+  color: #b42318;
+  font-weight: 600;
+}
+.mk-paytrack-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mk-paytrack-reject-box {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line, #d6dcd3);
+}
+.mk-paytrack-reject-box .apple-input {
+  flex: 1 1 240px;
+}
+.mk-paytrack-legacy {
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft, #e5ece7);
+  font-size: 13px;
+  font-weight: 650;
+}
+@media (max-width: 960px) {
+  .mk-paytrack-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .mk-paytrack-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .mk-shop-savebar {
   position: sticky;
   bottom: 14px;

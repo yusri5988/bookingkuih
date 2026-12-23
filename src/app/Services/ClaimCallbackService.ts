@@ -38,7 +38,9 @@ export class ClaimCallbackService {
 
     const url = `${this.config.apiUrl.replace(/\/+$/, '')}/api/products/claim-callback`
     try {
-      const response = await this.fetcher(url, {
+      // Call with the global receiver expected by the runtime's native fetch;
+      // invoking it as `this.fetcher(...)` binds the service instance instead.
+      const response = await this.fetcher.call(globalThis, url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.config.productApiKey}`,

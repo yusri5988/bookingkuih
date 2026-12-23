@@ -65,6 +65,7 @@ export type PublicOrderPaymentDetails = {
   whatsappPhone: string | null
   bankInfo: string | null
   duitnowQrUrl: string | null
+  paymentInstallments: number[]
 }
 
 /** Tracking view for customers (no login) — internal ids/notes stripped. */

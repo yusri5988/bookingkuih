@@ -1,6 +1,33 @@
 import { FULFILLMENT_LABELS, type FulfillmentMethod } from '../../../helpers/fulfillment'
+import {
+  DEFAULT_PAYMENT_INSTALLMENTS,
+  MAX_PAYMENT_INSTALLMENTS,
+  buildInstallmentSchedule,
+  buildPaymentOptions,
+  effectiveInstallmentPercentages,
+  isValidPaymentInstallments,
+  normalizePaymentInstallments,
+  splitInstallmentsEvenly,
+  type PaymentInstallmentOption,
+  type PaymentInstallmentStep,
+} from '../../../helpers/payments'
 import { SALE_TYPE_LABELS, type SaleType } from '../../../helpers/sales'
-export { FULFILLMENT_LABELS, type FulfillmentMethod, SALE_TYPE_LABELS, type SaleType }
+export {
+  FULFILLMENT_LABELS,
+  type FulfillmentMethod,
+  SALE_TYPE_LABELS,
+  type SaleType,
+  DEFAULT_PAYMENT_INSTALLMENTS,
+  MAX_PAYMENT_INSTALLMENTS,
+  buildInstallmentSchedule,
+  buildPaymentOptions,
+  effectiveInstallmentPercentages,
+  isValidPaymentInstallments,
+  normalizePaymentInstallments,
+  splitInstallmentsEvenly,
+  type PaymentInstallmentOption,
+  type PaymentInstallmentStep,
+}
 
 const TOKEN_KEY = 'bookingkuih_token'
 
@@ -36,6 +63,7 @@ export type ShopResource = {
   deliveryFeeSen: number
   postageFeeSen: number
   paymentMethods: string[]
+  paymentInstallments: number[]
   createdAt: string
   updatedAt: string
 }
@@ -61,6 +89,7 @@ export type UpdateShopBody = Partial<
     | 'deliveryFeeSen'
     | 'postageFeeSen'
     | 'paymentMethods'
+    | 'paymentInstallments'
   >
 >
 
@@ -183,6 +212,7 @@ export type PublicOrderPaymentDetails = {
   whatsappPhone: string | null
   bankInfo: string | null
   duitnowQrUrl: string | null
+  paymentInstallments: number[]
 }
 
 export type PublicOrderResource = Omit<

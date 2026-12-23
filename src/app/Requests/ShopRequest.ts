@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { requestValidator } from '@/app/Requests/RequestValidator'
+import { isValidPaymentInstallments, MAX_PAYMENT_INSTALLMENTS } from '@/helpers/payments'
 
 export const paymentMethodSchema = z.enum([
   'manual_transfer',
@@ -24,6 +25,14 @@ export const updateShopRequest = requestValidator('json', z.object({
   deliveryFeeSen: z.number().int().min(0).max(100_000).optional(),
   postageFeeSen: z.number().int().min(0).max(100_000).optional(),
   paymentMethods: z.array(paymentMethodSchema).max(3).optional(),
+  paymentInstallments: z
+    .array(z.number().int().min(1).max(100))
+    .min(1)
+    .max(MAX_PAYMENT_INSTALLMENTS)
+    .refine(isValidPaymentInstallments, {
+      message: 'Jumlah peratus bayaran mesti tepat 100%.',
+    })
+    .optional(),
 }).refine((value) => Object.keys(value).length > 0, {
   message: 'At least one shop field is required.',
 }))

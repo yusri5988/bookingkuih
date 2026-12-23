@@ -341,9 +341,9 @@ describe('ProductLicenseService', () => {
 describe('ClaimCallbackService', () => {
   it('sends the exact committed claim and marks sent on HTTP 200', async () => {
     const repository = repositoryStub()
-    const calls: { url: string; init: RequestInit }[] = []
-    const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
-      calls.push({ url: String(url), init: init ?? {} })
+    const calls: { url: string; init: RequestInit; receiver: unknown }[] = []
+    const fetcher = (async function (this: unknown, url: string | URL | Request, init?: RequestInit) {
+      calls.push({ url: String(url), init: init ?? {}, receiver: this })
       return new Response(JSON.stringify({ data: { idempotent: false } }), { status: 200 })
     }) as typeof fetch
 
@@ -356,6 +356,7 @@ describe('ClaimCallbackService', () => {
     await service.attempt(row)
 
     expect(calls).toHaveLength(1)
+    expect(calls[0]!.receiver).toBe(globalThis)
     expect(calls[0]!.url).toBe('https://thebrainlogic.com/api/products/claim-callback')
     expect((calls[0]!.init.headers as Record<string, string>).Authorization)
       .toBe('Bearer product-api-key')

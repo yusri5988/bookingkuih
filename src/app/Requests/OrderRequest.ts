@@ -58,7 +58,8 @@ export const reviewOrderPaymentRequest = requestValidator('json', z.object({
 ))
 
 export const trackingTokenParamRequest = requestValidator('param', z.object({
-  token: z.string().min(10).max(200),
+  // The order number shown to the customer (BK-…) or a legacy tracking token.
+  token: z.string().min(3).max(200),
 }))
 
 export const submitPaymentProofRequest = requestValidator('json', z.object({

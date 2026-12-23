@@ -77,6 +77,8 @@ export const shops = pgTable(
     deliveryFeeSen: integer('delivery_fee_sen').notNull().default(0),
     postageFeeSen: integer('postage_fee_sen').notNull().default(0),
     paymentMethods: jsonb('payment_methods').$type<string[]>().notNull(),
+    /** Installment percentages for pre-order payments (e.g. [100], [50, 50], [30, 30, 40]). Sums to 100. */
+    paymentInstallments: jsonb('payment_installments').$type<number[]>().notNull().default([100]),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },

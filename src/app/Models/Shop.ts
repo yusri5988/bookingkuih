@@ -23,6 +23,7 @@ export type ShopResource = {
   deliveryFeeSen: number
   postageFeeSen: number
   paymentMethods: string[]
+  paymentInstallments: number[]
   createdAt: string
   updatedAt: string
 }

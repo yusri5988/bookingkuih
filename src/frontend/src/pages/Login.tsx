@@ -162,7 +162,7 @@ export default function Login() {
                   Lupa kata laluan?
                 </Link>
               </p>
-              <p className="bk-login-register">Belum ada akaun? <Link to="/register">Daftar sekarang</Link></p>
+              <p className="bk-login-register">Belum ada akaun? <Link to="/register/license">Daftar sekarang</Link></p>
             </form>
           )}
         </div>

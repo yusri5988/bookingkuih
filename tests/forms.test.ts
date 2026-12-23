@@ -431,8 +431,9 @@ describe('merchant shop and product form validators', () => {
         deliveryFeeSen: -1,
         postageFeeSen: 200_000,
         paymentMethods: ['manual_transfer', 'duitnow_qr', 'pay_at_pickup', 'manual_transfer'],
+        paymentInstallments: [50, 40],
       }, 'PATCH')),
-      ['name', 'slug', 'saleType', 'preorderClose', 'preorderReady', 'deliveryFeeSen', 'postageFeeSen', 'paymentMethods'],
+      ['name', 'slug', 'saleType', 'preorderClose', 'preorderReady', 'deliveryFeeSen', 'postageFeeSen', 'paymentMethods', 'paymentInstallments'],
     )
 
     const valid = await vApp.request('http://test/shop', jsonRequest({
@@ -452,6 +453,7 @@ describe('merchant shop and product form validators', () => {
       deliveryFeeSen: 500,
       postageFeeSen: 800,
       paymentMethods: ['manual_transfer', 'duitnow_qr', 'pay_at_pickup'],
+      paymentInstallments: [30, 30, 40],
     }, 'PATCH'))
     expect(valid.status).toBe(200)
 

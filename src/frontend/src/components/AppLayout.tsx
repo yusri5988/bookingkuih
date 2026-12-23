@@ -34,7 +34,7 @@ function SettingsIcon({ className = '' }: { className?: string }) {
   )
 }
 
-type MenuIconName = 'grid' | 'shop' | 'products' | 'orders' | 'subscription' | 'merchants' | 'plans' | 'settings'
+type MenuIconName = 'grid' | 'shop' | 'products' | 'orders' | 'payments' | 'subscription' | 'merchants' | 'plans' | 'settings'
 
 function MenuIcon({ name }: { name: MenuIconName }) {
   if (name === 'grid') return <GridIcon />
@@ -44,6 +44,7 @@ function MenuIcon({ name }: { name: MenuIconName }) {
     shop: <><path d="M3 10V8l2-5h14l2 5v2a3 3 0 0 1-3 3 3 3 0 0 1-3-3 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z" /><path d="M5 12v9h14v-9M9 21v-5h6v5" /></>,
     products: <><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" /><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12v9M8 5.3l8 4.5" /></>,
     orders: <><path d="M6 4h12a2 2 0 0 1 2 2v15l-3-2-2.5 2L12 19l-2.5 2L7 19l-3 2V6a2 2 0 0 1 2-2Z" /><path d="M8 9h8M8 13h8" /></>,
+    payments: <><rect x="3" y="6" width="18" height="12" rx="2.5" /><path d="M3 10h18M7 14h4M15 14h2" /></>,
     subscription: <><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M3 10h18M7 15h4M16 15h1" /></>,
     merchants: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 13a5 5 0 0 1 3 5v2" /></>,
     plans: <><path d="M4 4h11l5 5v11H4V4Z" /><path d="M15 4v5h5M8 12h8M8 16h8M8 8h3" /></>,
@@ -72,9 +73,9 @@ function sidebarLinks(role: PanelRole): { to: string; label: string; icon: MenuI
   return [
     { to: '/merchant', label: 'Ringkasan', icon: 'grid' },
     { to: '/merchant/orders', label: 'Tempahan', icon: 'orders' },
+    { to: '/merchant/payments', label: 'Bayaran', icon: 'payments' },
     { to: '/merchant/products', label: 'Produk', icon: 'products' },
     { to: '/merchant/shop', label: 'Kedai saya', icon: 'shop' },
-    { to: '/merchant/subscription', label: 'Langganan', icon: 'subscription' },
     { to: '/profile', label: 'Tetapan Akaun', icon: 'settings' },
   ]
 }
@@ -89,6 +90,7 @@ const PANEL_CONFIG: Record<PanelRole, { home: string; workspace: string; menuLab
 const ROUTE_TITLES: Record<string, string> = {
   '/merchant': 'Ringkasan | BookingKuih',
   '/merchant/orders': 'Tempahan | BookingKuih',
+  '/merchant/payments': 'Bayaran & Resit | BookingKuih',
   '/merchant/products': 'Produk | BookingKuih',
   '/merchant/shop': 'Kedai saya | BookingKuih',
   '/merchant/subscription': 'Langganan | BookingKuih',
@@ -108,9 +110,11 @@ function PanelLayout({ user, handleLogout, children }: Pick<AppLayoutSession, 'u
   const role: PanelRole = user.role === 'admin' ? 'admin' : 'merchant'
   const config = PANEL_CONFIG[role]
   const links = sidebarLinks(role)
-  // Merchant groups are Operasi (first three) + Pengurusan (the rest); Admin Global
+  // Merchant groups are Operasi (first four) + Pengurusan (the rest); Admin Global
   // groups are Platform (first three) + Akaun (Tetapan Akaun).
-  const groupLinks = [links.slice(0, 3), links.slice(3)]
+  const groupLinks = role === 'merchant'
+    ? [links.slice(0, 4), links.slice(4)]
+    : [links.slice(0, 3), links.slice(3)]
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 901px)')

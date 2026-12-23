@@ -3,6 +3,11 @@ import { OrderService, hashTrackingToken } from '@/app/Services/OrderService'
 import { ProductService } from '@/app/Services/ProductService'
 import { ShopService, slugify } from '@/app/Services/ShopService'
 import { allowedFulfillmentMethods } from '@/helpers/fulfillment'
+import {
+  buildInstallmentSchedule,
+  buildPaymentOptions,
+  splitInstallmentsEvenly,
+} from '@/helpers/payments'
 import { StorefrontService } from '@/app/Services/StorefrontService'
 import { DashboardService } from '@/app/Services/DashboardService'
 import { SubscriptionService } from '@/app/Services/SubscriptionService'
@@ -41,6 +46,7 @@ function fakeShop(overrides: Partial<Shop> = {}): Shop {
     deliveryFeeSen: 500,
     postageFeeSen: 800,
     paymentMethods: ['manual_transfer', 'pay_at_pickup'],
+    paymentInstallments: [100],
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -73,7 +79,7 @@ function shopRepo(overrides: Partial<ShopRepositoryContract> = {}): ShopReposito
     findByOwnerUserId: async () => undefined,
     findBySlug: async () => fakeShop(),
     slugExists: async () => false,
-    create: async (data) => fakeShop({ ...data, id: 1, logoUrl: data.logoUrl ?? null, whatsappPhone: data.whatsappPhone ?? null, address: data.address ?? null, bankInfo: data.bankInfo ?? null, duitnowQrUrl: data.duitnowQrUrl ?? null, isActive: data.isActive ?? true, isOrderOpen: data.isOrderOpen ?? true, orderCloseAt: data.orderCloseAt ?? null, saleType: data.saleType ?? 'preorder', preorderEnabled: data.preorderEnabled ?? true, preorderClose: data.preorderClose ?? null, preorderReady: data.preorderReady ?? null, deliveryFeeSen: data.deliveryFeeSen ?? 0, postageFeeSen: data.postageFeeSen ?? 0, createdAt: now, updatedAt: now }),
+    create: async (data) => fakeShop({ ...data, id: 1, logoUrl: data.logoUrl ?? null, whatsappPhone: data.whatsappPhone ?? null, address: data.address ?? null, bankInfo: data.bankInfo ?? null, duitnowQrUrl: data.duitnowQrUrl ?? null, isActive: data.isActive ?? true, isOrderOpen: data.isOrderOpen ?? true, orderCloseAt: data.orderCloseAt ?? null, saleType: data.saleType ?? 'preorder', preorderEnabled: data.preorderEnabled ?? true, preorderClose: data.preorderClose ?? null, preorderReady: data.preorderReady ?? null, deliveryFeeSen: data.deliveryFeeSen ?? 0, postageFeeSen: data.postageFeeSen ?? 0, paymentInstallments: data.paymentInstallments ?? [100], createdAt: now, updatedAt: now }),
     update: async () => undefined,
     paginateWithOwner: async () => ({ rows: [], total: 0 }),
     ...overrides,
@@ -209,6 +215,25 @@ describe('ShopService.getMine', () => {
       preorderReady: null,
     })
   })
+
+  it('validates payment installment percentages summing to 100', async () => {
+    const shop = fakeShop()
+    const service = new ShopService(shopRepo({
+      findByOwnerUserId: async () => shop,
+      update: async (_id, data) => ({ ...shop, ...data }),
+    }))
+
+    for (const invalid of [[], [50, 40], [0, 100], Array.from({ length: 13 }, () => 1)]) {
+      await expect(service.updateMine({ id: 7, name: 'Kuih by Aisyah' }, {
+        paymentInstallments: invalid,
+      })).rejects.toBeInstanceOf(ValidationException)
+    }
+
+    const updated = await service.updateMine({ id: 7, name: 'Kuih by Aisyah' }, {
+      paymentInstallments: [30, 30, 40],
+    })
+    expect(updated.paymentInstallments).toEqual([30, 30, 40])
+  })
 })
 
 describe('OrderService.createPublicOrder', () => {
@@ -250,7 +275,7 @@ describe('OrderService.createPublicOrder', () => {
     expect(created.trackingToken.length).toBeGreaterThan(10)
     expect(await hashTrackingToken(created.trackingToken)).toBe(storedHash)
 
-    const tracked = await service.getByTrackingToken(created.trackingToken)
+    const tracked = await service.getByTrackingIdentifier(created.trackingToken)
     expect(tracked.orderNumber).toBe(created.order.orderNumber)
     expect(tracked).not.toHaveProperty('shopId')
     expect(tracked).not.toHaveProperty('notes')
@@ -560,7 +585,8 @@ describe('OrderService pre-order payment receipts', () => {
 
   it('stores a deposit receipt and exposes payment details on tracking', async () => {
     let stored: Parameters<OrderRepositoryContract['createPaymentForOrder']>[0] | undefined
-    const payment = receipt()
+    const payment = receipt({ amountSen: 3200 })
+    const installmentShop = fakeShop({ paymentInstallments: [50, 50] })
     const service = new OrderService(
       orderRepo({
         findByTrackingTokenHash: async () => order,
@@ -580,20 +606,20 @@ describe('OrderService pre-order payment receipts', () => {
           }
         },
       }),
-      shopRepo(),
+      shopRepo({ findById: async () => installmentShop }),
       productRepo(),
     )
 
     const tracked = await service.submitPaymentProof(
       'tracking-token',
       'https://cdn.example.com/deposit.png',
-      2000,
+      3200,
     )
 
     expect(stored).toMatchObject({
       orderId: 99,
       kind: 'deposit',
-      amountSen: 2000,
+      amountSen: 3200,
       proofUrl: 'https://cdn.example.com/deposit.png',
     })
     expect(tracked.paymentStatus).toBe('pending_review')
@@ -602,23 +628,24 @@ describe('OrderService pre-order payment receipts', () => {
     expect(tracked.paymentDetails).toMatchObject({
       shopName: 'Kuih by Aisyah',
       bankInfo: 'Maybank 1234',
+      paymentInstallments: [50, 50],
     })
   })
 
   it('uses the balance kind for a later pre-order payment', async () => {
     let storedKind: OrderPayment['kind'] | undefined
-    const deposit = receipt({ status: 'approved', reviewedAt: now })
+    const deposit = receipt({ amountSen: 3200, status: 'approved', reviewedAt: now })
     const balance = receipt({
       id: 2,
       kind: 'balance',
-      amountSen: 4400,
+      amountSen: 3200,
       proofUrl: 'https://cdn.example.com/balance.png',
     })
     const service = new OrderService(
       orderRepo({
         findByTrackingTokenHash: async () => ({
           ...order,
-          amountPaidSen: 2000,
+          amountPaidSen: 3200,
           paymentStatus: 'deposit_paid',
           paymentProofUrl: deposit.proofUrl,
         }),
@@ -631,26 +658,69 @@ describe('OrderService pre-order payment receipts', () => {
             payment: balance,
             order: {
               ...order,
-              amountPaidSen: 2000,
+              amountPaidSen: 3200,
               paymentStatus: 'pending_review',
               paymentProofUrl: data.proofUrl,
             },
           }
         },
       }),
-      shopRepo(),
+      shopRepo({ findById: async () => fakeShop({ paymentInstallments: [50, 50] }) }),
       productRepo(),
     )
 
     const tracked = await service.submitPaymentProof(
       'tracking-token',
       'https://cdn.example.com/balance.png',
-      4400,
+      3200,
     )
 
     expect(storedKind).toBe('balance')
-    expect(tracked.amountPaidSen).toBe(2000)
+    expect(tracked.amountPaidSen).toBe(3200)
     expect(tracked.payments.map((payment) => payment.kind)).toEqual(['deposit', 'balance'])
+  })
+
+  it('rejects amounts outside the configured installment schedule', async () => {
+    const fullOnlyService = new OrderService(
+      orderRepo({
+        findByTrackingTokenHash: async () => order,
+        findItemsByOrderId: async () => [preorderItem],
+      }),
+      shopRepo({ findById: async () => fakeShop({ paymentInstallments: [100] }) }),
+      productRepo(),
+    )
+    await expect(fullOnlyService.submitPaymentProof(
+      'tracking-token',
+      'https://cdn.example.com/partial.png',
+      3200,
+    )).rejects.toBeInstanceOf(ValidationException)
+
+    const splitService = new OrderService(
+      orderRepo({
+        findByTrackingTokenHash: async () => order,
+        findItemsByOrderId: async () => [preorderItem],
+      }),
+      shopRepo({ findById: async () => fakeShop({ paymentInstallments: [50, 50] }) }),
+      productRepo(),
+    )
+    await expect(splitService.submitPaymentProof(
+      'tracking-token',
+      'https://cdn.example.com/wrong-amount.png',
+      2000,
+    )).rejects.toBeInstanceOf(ValidationException)
+  })
+
+  it('computes exact sen installment steps and cumulative options', () => {
+    expect(splitInstallmentsEvenly(3)).toEqual([33, 33, 34])
+    const steps = buildInstallmentSchedule(13100, 0, [30, 30, 40])
+    expect(steps.map((step) => step.amountSen)).toEqual([3930, 3930, 5240])
+    expect(steps.reduce((sum, step) => sum + step.amountSen, 0)).toBe(13100)
+
+    const firstOptions = buildPaymentOptions(13100, 0, [30, 30, 40])
+    expect(firstOptions.map((option) => option.amountSen)).toEqual([3930, 7860, 13100])
+
+    const afterFirst = buildPaymentOptions(13100, 3930, [30, 30, 40])
+    expect(afterFirst.map((option) => option.amountSen)).toEqual([3930, 9170])
   })
 
   it('requires ready-stock orders to be paid in full', async () => {
